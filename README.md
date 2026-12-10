@@ -1,27 +1,46 @@
 <p align="center">
-  <img src="media/banner.gif" width="920" alt="run · Начни печатать. Действуй.">
+  <a href="media/banner.gif">
+    <picture>
+      <source media="(prefers-reduced-motion: no-preference)" srcset="media/cover-motion.webp" type="image/webp">
+      <img src="media/cover.png" alt="Run · Действие начинается с пары букв" width="920" height="306">
+    </picture>
+  </a>
 </p>
 
-<h1 align="center">run</h1>
-
-<p align="center">Вызови палитру, набери пару букв и нажми Enter. Приложения и частые действия на одной строке.</p>
+<h1 align="center">Run · Действие начинается с пары букв</h1>
 
 <p align="center">
-  <a href="https://github.com/native-rs"><img src="media/action-1.png" width="149" height="37" alt="Открыть native."></a>
-  <a href="https://github.com/native-rs/run/issues"><img src="media/action-2.png" width="195" height="37" alt="Идеи и обратная связь"></a>
+  Вызови палитру, набери пару букв и нажми Enter. Приложения и частые действия на одной строке.
 </p>
 
 <p align="center">
-  <img src="media/badge-1.png" width="72" height="27" alt="Windows">
-  <img src="media/badge-2.png" width="97" height="27" alt="В разработке">
+  <a href="https://github.com/native-rs/run/issues/new"><img src="media/cta-1.png" width="192" height="39" alt="Предложить сценарий"></a>
+  <a href="https://github.com/native-rs#компоненты"><img src="media/cta-2.png" width="152" height="39" alt="Все компоненты"></a>
 </p>
 
-> Проект в работе. Здесь описано, что готовится для первой версии.
+<p align="center">
+  <img src="media/status-1.png" width="80" height="27" alt="Windows">
+  <img src="media/status-2.png" width="108" height="27" alt="В разработке">
+</p>
+
+<p align="center">
+  <a href="#что-готовим">Что готовим</a> · <a href="#пример">Сценарий</a> · <a href="media/banner.gif">Открыть анимацию</a>
+</p>
+
+> Готовится первый выпуск.
 
 ## Что готовим
 
-- **Набирать вместо кликов.** Вызывать палитру поверх текущего окна и сразу вводить запрос.
-- **Открывать нужное по имени.** Находить приложение или действие по нескольким буквам.
-- **Управлять инструментами native..** Запускать знакомые действия из одного места, пока руки на клавиатуре.
+<table>
+  <tr><td width="33%" valign="top"><strong>Набирать вместо кликов</strong><br>Вызывать палитру поверх текущего окна и сразу вводить запрос.</td><td width="33%" valign="top"><strong>Открывать нужное по имени</strong><br>Находить приложение или действие по нескольким буквам.</td><td width="33%" valign="top"><strong>Управлять инструментами native.</strong><br>Запускать знакомые действия из одного места, пока руки на клавиатуре.</td></tr>
+</table>
 
-<p align="center"><a href="https://github.com/native-rs">native. · Windows, refined.</a></p>
+## Пример
+
+**Приложение или действие с клавиатуры.** Открыть палитру, набрать несколько букв, выбрать результат и нажать Enter.
+
+## В составе native.
+
+[Ctrl](https://github.com/native-rs/ctrl) · [Hub](https://github.com/native-rs/hub)
+
+[Весь каталог](https://github.com/native-rs#компоненты)

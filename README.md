@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="media/banner.webp" width="960" alt="run · Начни печатать. Действуй.">
+  <img src="media/banner.gif" width="920" alt="run · Начни печатать. Действуй.">
 </p>
 
 <h1 align="center">run</h1>

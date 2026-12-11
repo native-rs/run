@@ -3,7 +3,7 @@
   <img src="media/run-light.svg" alt="Run — запуск приложений и команд" width="100%">
 </picture>
 
-Вызови палитру, набери пару букв и нажми Enter. Приложения и частые действия на одной строке.
+<picture><source media="(prefers-color-scheme: dark)" srcset="media/logo-dark.svg"><img src="media/logo-light.svg" width="24" height="24" alt=""></picture> Вызови палитру, набери пару букв и нажми Enter. Приложения и частые действия на одной строке.
 
 В разработке · [Предложить сценарий](https://github.com/native-rs/run/issues/new)
 

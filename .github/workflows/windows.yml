@@ -1,0 +1,60 @@
+name: Run
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          node --check ui/script.js
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Pop-Location
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Install, discover, launch and remove
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $dir = "$env:RUNNER_TEMP\native Run проба"
+          $setup = (Get-ChildItem dist/*.exe)[0]
+          $p = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /NORESTART /DIR=`"$dir`"" -PassThru -Wait
+          if ($p.ExitCode -or !(Test-Path "$dir\Run.exe")) { throw 'installation failed' }
+          if ((Get-Content "$env:LOCALAPPDATA\native\components\native.run.path" -Raw) -ne "$dir\Run.exe") {throw 'registration failed'}
+          Set-Content -Path "$dir\user.txt" -Value keep
+          $app = Start-Process "$dir\Run.exe" -PassThru
+          try {
+            Start-Sleep 8
+            $app.Refresh()
+            if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle -or $app.MainWindowTitle -ne 'native. / Run') {throw 'no application window'}
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -AssemblyName System.Windows.Forms
+            $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $im = New-Object Drawing.Bitmap($rect.Width,$rect.Height)
+            $g = [Drawing.Graphics]::FromImage($im)
+            $g.CopyFromScreen(0,0,0,0,$rect.Size)
+            $im.Save("$pwd/desktop.png",[Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose()
+            $im.Dispose()
+          } finally {
+            if (!$app.HasExited) { [void]$app.CloseMainWindow(); if (!$app.WaitForExit(6000)) { $app.Kill() } }
+          }
+          $p = Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT /NORESTART' -PassThru -Wait
+          if ($p.ExitCode -or (Test-Path "$dir\Run.exe") -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
+          (Get-FileHash $setup.FullName).Hash | Set-Content dist/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-run-setup
+          path: dist/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-run-window
+          path: desktop.png

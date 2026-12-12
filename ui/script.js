@@ -3,7 +3,7 @@ const byId=id=>document.getElementById(id);
 const query=byId("query"),items=byId("items"),empty=byId("empty");
 const id=document.body.dataset.id,launcher=id==="native.run";
 const send=(cmd,params={})=>window.ipc.postMessage(JSON.stringify({cmd,...params}));
-const names={"native.path":"Файлы и папки","native.pack":"Архивы ZIP","native.srez":"Снимки и видео","native.clip":"История буфера","native.hub":"Управление приложениями","native.run":"Поиск команд"};
+const names={"native.flow":"Копирование и перенос","native.path":"Файлы и папки","native.pack":"Архивы ZIP","native.srez":"Снимки и видео","native.clip":"История буфера","native.hub":"Управление приложениями","native.run":"Поиск команд"};
 function node(tag,cls,text=""){const el=document.createElement(tag);el.className=cls;el.textContent=text;return el}
 function button(text,cls,cmd,params){
  const b=node("button",cls,text);b.type="button";b.onclick=()=>send(cmd,params);
@@ -18,6 +18,12 @@ function choose(i){
  query.setAttribute("aria-activedescendant",buttons[selected].id);
  buttons[selected].scrollIntoView({block:"nearest"});
 }
+let flowLabel="";
+window.updateFlow=value=>{
+ flowLabel=value||"";
+ const detail=byId("flow-state");
+ if(detail)detail.textContent=flowLabel||names["native.flow"];
+};
 function draw(){
  const focus=document.activeElement?.dataset.key;
  items.replaceChildren();
@@ -28,6 +34,8 @@ function draw(){
  const match=s=>s.toLocaleLowerCase("ru").includes(q);
  for(const app of entries){
   const help=names[app.id]||"Утилита native.";
+  const isFlow=app.id==="native.flow"&&app.enabled&&app.actions.includes("flow.transfer.get_status");
+  const search=help+(isFlow?" очередь передача перемещение копировать перенести":"");
   const cmds=[["Открыть","open",{id:app.id}]];
   if(app.actions.includes("srez.capture.open"))cmds.push(["Снимок","capture",{}],["Настройки","settings",{}]);
   if(app.actions.includes("clip.history.pause"))cmds.push(["Пауза","pause",{paused:true}],["Возобновить","pause",{paused:false}]);
@@ -35,15 +43,18 @@ function draw(){
    if(!app.enabled)continue;
    for(const [text,cmd,args] of cmds){
     const label=cmd==="open"?app.name:app.name+" · "+text;
-    if(!match(label+" "+help+" "+app.id))continue;
-    const b=button(label,"result",cmd,args);b.append(node("small","",help));
+    if(!match(label+" "+search+" "+app.id))continue;
+    const b=button(label,"result",cmd,args);const detail=node("small","",help);
+    if(isFlow){detail.id="flow-state";detail.textContent=flowLabel||help}
+    b.append(detail);
     b.id="r"+items.childElementCount;b.setAttribute("role","option");items.append(b);
    }
    continue
   }
-  if(!match(app.name+" "+help+" "+app.id))continue;
+  if(!match(app.name+" "+search+" "+app.id))continue;
   const row=node("section","row"),label=node("div","label"),controls=node("div","controls");
   label.append(node("div","title",app.name),node("div","detail",app.enabled?help:"Связь отключена"));
+  if(isFlow){const detail=label.querySelector(".detail");detail.id="flow-state";detail.textContent=flowLabel||help}
   const toggle=button("","switch","link",{id:app.id,enabled:!app.enabled});
   toggle.dataset.key="link-"+app.id;
   toggle.setAttribute("role","switch");toggle.setAttribute("aria-checked",String(app.enabled));
@@ -70,6 +81,7 @@ function draw(){
  if(focus)Array.from(items.querySelectorAll("button")).find(el=>el.dataset.key===focus)?.focus({preventScroll:true});
 }
 window.render=payload=>{
+ flowLabel=payload.flow||"";
  apps=payload.apps;byId("status").textContent=payload.status||(launcher?"Поиск по названию и действию":"Связи на этом компьютере");draw()
 };
 query.oninput=()=>{selected=0;draw()};

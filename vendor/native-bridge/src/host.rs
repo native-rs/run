@@ -11,6 +11,21 @@ pub fn handle(catalog: &Catalog, req: &Request) -> Response<Value> {
         ),
         Action::Catalog {} => (Status::Ok, Some(json!(catalog.list()))),
         _ if !catalog.enabled(req.sender.as_str()) => (Status::Denied, None),
+        Action::TransferSubmit { .. }
+        | Action::TransferStatus { .. }
+        | Action::TransferCancel { .. } => match native_contracts::flow::call(catalog, req) {
+            Ok(reply) => (reply.status, reply.result.map(|p| json!(p))),
+            Err(e) => (
+                match e.kind() {
+                    io::ErrorKind::PermissionDenied => Status::Denied,
+                    io::ErrorKind::TimedOut => Status::TimedOut,
+                    io::ErrorKind::Unsupported => Status::Unsupported,
+                    io::ErrorKind::InvalidInput => Status::InvalidArguments,
+                    _ => Status::Unavailable,
+                },
+                None,
+            ),
+        },
         _ => match catalog.dispatch(req) {
             Ok(process) => (Status::Accepted, Some(json!({"pid":process.id()}))),
             Err(e) => (

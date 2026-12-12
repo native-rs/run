@@ -192,6 +192,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         ShowWindow(hwnd, SW_SHOW);
     }
     std::thread::spawn(move || {
+        let mut previous = None;
         let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
         loop {
             let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
@@ -210,12 +211,27 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let Some(items) = subscription.poll(&catalog) else {
+                        let current = flow_label(&catalog);
+                        if current != previous {
+                            let payload = serde_json::json!(current);
+                            if publish
+                                .send(format!("window.updateFlow({payload})"))
+                                .is_err()
+                            {
+                                break;
+                            }
+                            unsafe {
+                                PostMessageW(target as HWND, UPDATE, 0, 0);
+                            }
+                            previous = current;
+                        }
                         continue;
                     };
                     (items, "")
                 }
             };
-            let payload = serde_json::json!({"apps":apps,"status":status});
+            previous = flow_label(&catalog);
+            let payload = serde_json::json!({"apps":apps,"flow":previous,"status":status});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }
@@ -243,4 +259,37 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     VIEW.with_borrow_mut(Option::take);
     Ok(())
+}
+
+// Read one anonymous SDK snapshot without touching Flow's private job list.
+fn flow_label(c: &Catalog) -> Option<String> {
+    use native_contracts::flow;
+    use std::io::Read;
+    if !c.enabled(ID)
+        || c.resolve("native.flow", Some("flow.transfer.get_status"))
+            .is_err()
+    {
+        return None;
+    }
+    let file = std::fs::File::open(flow::directory().ok()?.join("current.json")).ok()?;
+    let id: String = serde_json::from_reader(file.take(128)).ok()?;
+    let status = flow::progress(&id).ok()?;
+    let label = match status.state.as_str() {
+        "running" if status.total > 0 => {
+            return Some(format!(
+                "Передача · {} %",
+                (100 * status.bytes as u128 / status.total as u128).min(100)
+            ));
+        }
+        "running" => "Передача файлов",
+        "verifying" => "Проверка копии",
+        "scanning" => "Подготовка файлов",
+        "queued" => "В очереди",
+        "conflict" => "Совпадают имена",
+        "confirm" => "Подтвердите перенос",
+        "paused" => "На паузе",
+        "failed" => "Ошибка передачи",
+        _ => return None,
+    };
+    Some(label.to_owned())
 }

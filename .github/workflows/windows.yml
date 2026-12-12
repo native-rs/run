@@ -5,16 +5,19 @@ permissions:
 jobs:
   desktop:
     runs-on: windows-latest
-    timeout-minutes: 18
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - run: |
-          node --check ui/script.js
           $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           Push-Location assets
           & $rc.FullName /nologo /fo mark.res mark.rc
           if ($LASTEXITCODE) {exit $LASTEXITCODE}
           Pop-Location
+      - name: Check native UI dependencies
+        run: |
+          $desktop = cargo tree --locked -e normal
+          if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Install, discover, launch and remove

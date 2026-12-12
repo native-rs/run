@@ -197,7 +197,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
                 Ok(cmd) => {
                     let status = perform(&catalog, cmd).unwrap_or_else(|e| {
-                        if e.kind() == io::ErrorKind::PermissionDenied {
+                        if e.kind() == io::ErrorKind::ConnectionAborted {
+                            "Нет ответа от Bridge. Проверьте, открылась ли программа."
+                        } else if e.kind() == io::ErrorKind::PermissionDenied {
                             "Связь отключена"
                         } else {
                             "Не удалось выполнить команду. Проверьте установку."

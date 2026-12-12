@@ -42,15 +42,15 @@ mod windows {
     };
     use std::{
         fs::File,
-        io::Read,
+        io::{Read, Write},
         os::windows::io::AsRawHandle,
         thread,
         time::{Duration, Instant},
     };
     use windows_sys::Win32::System::Pipes::PeekNamedPipe;
     type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-    fn read_bounded(stream: &mut File) -> Result<Vec<u8>> {
-        let deadline = Instant::now() + Duration::from_secs(3);
+    fn read_bounded(stream: &mut File, timeout: Duration) -> Result<Vec<u8>> {
+        let deadline = Instant::now() + timeout;
         let mut bytes = Vec::new();
         let mut need = 4;
         loop {
@@ -92,14 +92,64 @@ mod windows {
             }
         }
     }
-    pub fn call(req: &Request) -> Result<Response<Value>> {
-        let mut pipe = connect_pipe("host", current_session_id()?, Duration::from_millis(400))?;
-        write_frame(&mut pipe, &native_contracts::encode_payload(req)?)?;
-        let body = read_frame(&mut pipe)?;
+    fn exchange(mut pipe: File, req: &Request, timeout: Duration) -> Result<Response<Value>> {
+        // A direct File::flush on a named pipe can wait indefinitely for the peer.
+        let frame = native_contracts::encode_frame(req)?;
+        pipe.write_all(&frame)?;
+        let body = read_bounded(&mut pipe, timeout)?;
         Ok(Response::decode(&body, req)?)
     }
+    pub fn call(req: &Request) -> Result<Response<Value>> {
+        let pipe = connect_pipe("host", current_session_id()?, Duration::from_millis(400))?;
+        exchange(pipe, req, Duration::from_secs(8))
+    }
+    /// Fall back only if no host was listening. Never replay a possibly sent command.
+    pub fn dispatch(catalog: &Catalog, req: &Request) -> Result<Response<Value>> {
+        dispatch_at("host", catalog, req, Duration::from_secs(8))
+    }
+    fn dispatch_at(
+        endpoint: &str,
+        catalog: &Catalog,
+        req: &Request,
+        timeout: Duration,
+    ) -> Result<Response<Value>> {
+        match connect_pipe(endpoint, current_session_id()?, Duration::from_millis(400)) {
+            Ok(pipe) => exchange(pipe, req, timeout),
+            Err(crate::ipc::IpcError::Io(e)) if e.kind() == io::ErrorKind::NotFound => {
+                Ok(handle(catalog, req))
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+    #[cfg(test)]
+    #[test]
+    fn offline_fallback_but_no_retry_after_send() {
+        let name = format!("test-dispatch-{}", std::process::id());
+        let c = Catalog::new(std::env::temp_dir()).unwrap();
+        let req = native_contracts::runtime::request("native.run", Action::Hello {}).unwrap();
+        let timeout = Duration::from_millis(150);
+        assert_eq!(
+            dispatch_at(&name, &c, &req, timeout).unwrap().status,
+            Status::Ok
+        );
+        let mut listener = PipeListener::bind(&name, current_session_id().unwrap()).unwrap();
+        let (stop, wait) = std::sync::mpsc::channel::<()>();
+        let peer = thread::spawn(move || {
+            let mut pipe = listener.accept().unwrap();
+            let body = read_frame(&mut pipe).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+            Request::decode(&body).unwrap().request_id
+        });
+        let err = dispatch_at(&name, &c, &req, timeout).unwrap_err();
+        let _ = stop.send(());
+        assert_eq!(peer.join().unwrap(), req.request_id);
+        assert_eq!(
+            err.downcast_ref::<io::Error>().unwrap().kind(),
+            io::ErrorKind::TimedOut
+        );
+    }
     fn serve_one(catalog: &Catalog, mut pipe: File) -> Result<()> {
-        let req = Request::decode(&read_bounded(&mut pipe)?)?;
+        let req = Request::decode(&read_bounded(&mut pipe, Duration::from_secs(3))?)?;
         let response = handle(catalog, &req);
         write_frame(&mut pipe, &response.encode_payload()?)?;
         Ok(())
@@ -130,4 +180,4 @@ mod windows {
     }
 }
 #[cfg(windows)]
-pub use windows::{call, serve};
+pub use windows::{call, dispatch, serve};

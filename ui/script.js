@@ -22,7 +22,8 @@ function draw(){
  const focus=document.activeElement?.dataset.key;
  items.replaceChildren();
  const q=query.value.toLocaleLowerCase("ru").trim();
- const entries=apps.filter(a=>a.id!==id);
+ const blocked=launcher&&apps.some(a=>a.id===id&&!a.enabled);
+ const entries=blocked?[]:apps.filter(a=>a.id!==id);
  byId("count").textContent=launcher?"↑ ↓   Выбор     Enter   Открыть":"Установлено · "+entries.length;
  const match=s=>s.toLocaleLowerCase("ru").includes(q);
  for(const app of entries){
@@ -44,13 +45,18 @@ function draw(){
   const row=node("section","row"),label=node("div","label"),controls=node("div","controls");
   label.append(node("div","title",app.name),node("div","detail",app.enabled?help:"Связь отключена"));
   const toggle=button("","switch","link",{id:app.id,enabled:!app.enabled});
+  toggle.dataset.key="link-"+app.id;
   toggle.setAttribute("role","switch");toggle.setAttribute("aria-checked",String(app.enabled));
   toggle.title="Связь с "+app.name;toggle.setAttribute("aria-label",toggle.title);
   if(app.enabled && cmds.length>1){
    const menu=node("div","menu");menu.popover="auto";menu.id="commands-"+app.id;
-   const more=node("button","","Действия");more.popoverTargetElement=menu;
+   const more=node("button","","Действия");more.popoverTargetElement=menu;more.dataset.key="more-"+app.id;
    more.onclick=()=>{const r=more.getBoundingClientRect();menu.style.left=Math.max(8,Math.min(innerWidth-192,r.left))+"px";menu.style.top=(r.bottom+100>innerHeight?r.top-88:r.bottom+4)+"px"};
-   for(const [text,cmd,args] of cmds.slice(1))menu.append(button(text,"",cmd,args));
+   for(const [text,cmd,args] of cmds.slice(1)){
+    const action=button(text,"",cmd,args);
+    action.addEventListener("click",()=>{menu.hidePopover();more.focus()});
+    menu.append(action)
+   }
    controls.append(more,menu)
   }
   const folder=button("Папка","","folder",{id:app.id});folder.title=app.executable;controls.append(folder);
@@ -59,7 +65,7 @@ function draw(){
   row.append(toggle);if(symbol)row.append(symbol);row.append(label,controls);items.append(row);
  }
  empty.hidden=items.childElementCount>0;
- empty.textContent=q?"Ничего не найдено":launcher?"Нет доступных команд. Проверь связи в Hub.":"Другие приложения native. появятся здесь после установки.";
+ empty.textContent=blocked?"Связь Run отключена. Включи её в Hub.":q?"Ничего не найдено":launcher?"Нет доступных команд. Проверь связи в Hub.":"Другие приложения native. появятся здесь после установки.";
  if(launcher)choose(selected);
  if(focus)Array.from(items.querySelectorAll("button")).find(el=>el.dataset.key===focus)?.focus({preventScroll:true});
 }
@@ -72,6 +78,7 @@ if(launcher){
  query.placeholder="Приложение или команда";query.setAttribute("role","combobox");query.setAttribute("aria-expanded","true");
  query.setAttribute("aria-controls","items");items.setAttribute("role","listbox");
  query.onkeydown=e=>{
+  if(e.key==="Escape"){e.preventDefault();query.value="";selected=0;draw();return}
   if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();choose(selected+(e.key==="ArrowDown"?1:-1))}
   if(e.key==="Enter"&&!e.repeat)items.children[selected]?.click();
  };

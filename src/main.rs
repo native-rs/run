@@ -12,8 +12,6 @@ const ID: &str = "native.run";
 enum Command {
     Refresh,
     Open { id: String },
-    Folder { id: String },
-    Link { id: String, enabled: bool },
     Capture,
     Pause { paused: bool },
     Settings,
@@ -22,32 +20,6 @@ enum Command {
 fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     let req = match cmd {
         Command::Refresh => return Ok(""),
-        Command::Link { id, enabled } => {
-            if id == ID || c.find(&id).is_none() {
-                return Err(io::ErrorKind::NotFound.into());
-            }
-            c.set_enabled(&id, enabled)?;
-            return Ok(if enabled {
-                "Связь включена"
-            } else {
-                "Связь отключена. Файлы и настройки сохранены."
-            });
-        }
-        Command::Folder { id } => {
-            let app = c.find(&id).ok_or(io::ErrorKind::NotFound)?;
-            let dir = app.executable.parent().ok_or(io::ErrorKind::NotFound)?;
-            #[cfg(windows)]
-            {
-                let root = std::env::var_os("SystemRoot").ok_or(io::ErrorKind::NotFound)?;
-                let _process =
-                    std::process::Command::new(std::path::PathBuf::from(root).join("explorer.exe"))
-                        .arg(dir)
-                        .spawn()?;
-            }
-            #[cfg(not(windows))]
-            let _ = dir;
-            return Ok("Папка открыта");
-        }
         Command::Open { id } if id != ID => activate(ID, &id)?,
         Command::Open { .. } => return Err(io::ErrorKind::InvalidInput.into()),
         Command::Capture => request(
@@ -62,6 +34,10 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     if !c.enabled(ID) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
+    #[cfg(windows)]
+    let result =
+        native_bridge::host::dispatch(c, &req).map_err(|_| io::ErrorKind::ConnectionAborted)?;
+    #[cfg(not(windows))]
     let result = native_bridge::host::handle(c, &req);
     match result.status {
         native_contracts::Status::Accepted => Ok("Команда передана"),
@@ -112,29 +88,12 @@ mod tests {
         }
     }
     #[test]
-    fn manage_without_launching() {
-        let root = std::env::temp_dir().join(request(ID, Action::Hello {}).unwrap().request_id);
-        let app = root.join("Programs/native/Pack/Pack.exe");
-        std::fs::create_dir_all(app.parent().unwrap()).unwrap();
-        std::fs::write(&app, []).unwrap();
-        let c = Catalog::new(root.clone()).unwrap();
-        let link = |enabled| Command::Link {
-            id: "native.pack".into(),
-            enabled,
-        };
-        perform(&c, link(false)).unwrap();
-        assert!(
-            perform(
-                &c,
-                Command::Open {
-                    id: "native.pack".into()
-                }
-            )
-            .is_err()
-        );
-        perform(&c, link(true)).unwrap();
-        assert!(c.enabled("native.pack"));
-        assert!(app.is_file());
-        std::fs::remove_dir_all(root).unwrap();
+    fn launcher_cannot_manage_links_or_open_install_directories() {
+        for cmd in [
+            r#"{"cmd":"folder","id":"native.pack"}"#,
+            r#"{"cmd":"link","id":"native.clip","enabled":false}"#,
+        ] {
+            assert!(serde_json::from_str::<Command>(cmd).is_err());
+        }
     }
 }

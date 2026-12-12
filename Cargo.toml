@@ -1,0 +1,24 @@
+[package]
+name = "native-run"
+version = "0.2.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "Run"
+path = "src/main.rs"
+
+[dependencies]
+native-contracts = {path="vendor/native-contracts"}
+native-bridge = {path="vendor/native-bridge"}
+serde = {version="1",features=["derive"]}
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+native-ui = {path="vendor/native-ui",features=["gpui"]}
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
+async-channel = "2"
+unicode-segmentation = "1"
+raw-window-handle = "0.6"
+windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_LibraryLoader","Win32_Graphics_Gdi","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell"]}

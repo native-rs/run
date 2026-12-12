@@ -46,6 +46,9 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     }
 }
 #[cfg(windows)]
+#[path = "../vendor/native-desktop/mod.rs"]
+mod desktop;
+#[cfg(windows)]
 mod window;
 fn main() {
     if std::env::args_os()
@@ -62,7 +65,9 @@ fn main() {
         unsafe {
             windows_sys::Win32::UI::WindowsAndMessaging::MessageBoxW(
                 std::ptr::null_mut(),
-                windows_sys::w!("Проверьте установку Microsoft Edge WebView2 Runtime."),
+                windows_sys::w!(
+                    "Не удалось создать окно. Проверьте драйвер графики и повторите запуск."
+                ),
                 windows_sys::w!("native."),
                 16,
             );

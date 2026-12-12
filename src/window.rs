@@ -1,112 +1,16 @@
 use super::*;
-use native_bridge::{
-    instance::SingleInstance,
-    window::{WindowChrome, apply_chrome},
-};
-use raw_window_handle::{
-    HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle, WindowHandle,
-};
-use std::{
-    cell::RefCell,
-    mem::zeroed,
-    num::NonZeroIsize,
-    ptr::{null, null_mut},
-    sync::mpsc,
-    time::Duration,
-};
-use windows_sys::{
-    Win32::{
-        Foundation::*,
-        System::LibraryLoader::GetModuleHandleW,
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
-    w,
-};
-use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows};
-struct Host(NonZeroIsize);
-impl HasWindowHandle for Host {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        Ok(unsafe {
-            WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(self.0)))
-        })
-    }
-}
-thread_local! {static VIEW:RefCell<Option<WebView>>=const{RefCell::new(None)};}
-const UPDATE: u32 = WM_APP + 28;
-const CLASS: *const u16 = w!("native.run.window");
-fn resize(hwnd: HWND) {
-    VIEW.with_borrow(|slot| {
-        if let Some(view) = slot {
-            let mut rect = RECT::default();
-            unsafe {
-                GetClientRect(hwnd, &mut rect);
-            }
-            let _ = view.set_bounds(wry::Rect {
-                position: wry::dpi::PhysicalPosition::new(0, 0).into(),
-                size: wry::dpi::PhysicalSize::new(
-                    rect.right.max(1) as u32,
-                    rect.bottom.max(1) as u32,
-                )
-                .into(),
-            });
-        }
-    });
-}
-fn chrome(hwnd: HWND) {
-    let _ = apply_chrome(
-        hwnd as isize,
-        WindowChrome {
-            dark_mode: native_contracts::core::preferences(ID).theme.dark(
-                native_bridge::theme::detect_system_theme()
-                    == native_bridge::theme::SystemTheme::Dark,
-            ),
-            ..Default::default()
-        },
-    );
-}
-unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    unsafe {
-        match msg {
-            WM_SIZE => {
-                resize(hwnd);
-                0
-            }
-            WM_DPICHANGED => {
-                let r = &*(lp as *const RECT);
-                SetWindowPos(
-                    hwnd,
-                    null_mut(),
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
-                );
-                0
-            }
-            WM_SETTINGCHANGE => {
-                chrome(hwnd);
-                0
-            }
-            WM_GETMINMAXINFO => {
-                let info = &mut *(lp as *mut MINMAXINFO);
-                info.ptMinTrackSize = POINT { x: 440, y: 350 };
-                0
-            }
-            WM_DESTROY => {
-                PostQuitMessage(0);
-                0
-            }
-            _ => DefWindowProcW(hwnd, msg, wp, lp),
-        }
-    }
-}
+use crate::desktop::{self, Desktop};
+use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, prelude::*};
+use native_bridge::instance::SingleInstance;
+use serde_json::{Value, json};
+use std::{ptr::null, sync::mpsc, time::Duration};
+use windows_sys::{Win32::UI::WindowsAndMessaging::*, w};
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _guard = match SingleInstance::acquire(&ID[7..]) {
         Ok(g) => g,
         Err(native_bridge::instance::InstanceError::AlreadyRunning) => {
             unsafe {
-                let old = FindWindowW(CLASS, null());
+                let old = FindWindowW(null(), w!("native. / Run"));
                 if !old.is_null() {
                     ShowWindow(old, SW_RESTORE);
                     SetForegroundWindow(old);
@@ -122,161 +26,81 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let _ = native_bridge::host::serve(false);
         });
     }
-    let hwnd = unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let module = GetModuleHandleW(null());
-        let spec = WNDCLASSW {
-            lpfnWndProc: Some(proc),
-            hInstance: module,
-            hIcon: LoadIconW(module, 1usize as _),
-            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-            lpszClassName: CLASS,
-            ..zeroed()
-        };
-        if RegisterClassW(&spec) == 0 {
-            return Err(io::Error::last_os_error().into());
-        }
-        let dpi = GetDpiForSystem() as i32;
-        let (width, height) = if ID == "native.run" {
-            (580, 420)
-        } else {
-            (760, 560)
-        };
-        CreateWindowExW(
-            0,
-            CLASS,
-            w!("native. / Run"),
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            width * dpi / 96,
-            height * dpi / 96,
-            null_mut(),
-            null_mut(),
-            module,
-            null(),
-        )
-    };
-    let host = Host(NonZeroIsize::new(hwnd as isize).ok_or_else(io::Error::last_os_error)?);
-    chrome(hwnd);
-    let (send, events) = mpsc::sync_channel::<Command>(16);
-    let (publish, updates) = mpsc::sync_channel::<String>(8);
-    let target = hwnd as usize;
-    let mut ctx = wry::WebContext::new(Some(
-        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-            .join("native")
-            .join(ID)
-            .join("webview"),
-    ));
-    let html = include_str!("../ui/index.html")
-        .replace("__TOKENS__", include_str!("../ui/native-ui.v2.css"))
-        .replace("__STYLE__", include_str!("../ui/style.css"))
-        .replace("__SCRIPT__", include_str!("../ui/script.js"))
-        .replace("__ID__", ID);
-    let view = WebViewBuilder::new_with_web_context(&mut ctx)
-        .with_html(html)
-        .with_browser_accelerator_keys(false)
-        .with_default_context_menus(false)
-        .with_devtools(false)
-        .with_navigation_handler(|s| s == "about:blank" || s.starts_with("data:text/html"))
-        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-        .with_ipc_handler(move |req| {
-            if req.body().len() < 1024 {
-                if let Ok(cmd) = serde_json::from_str(req.body()) {
-                    let _ = send.try_send(cmd);
-                }
-            }
-        })
-        .build_as_child(&host)?;
-    VIEW.with_borrow_mut(|slot| *slot = Some(view));
-    resize(hwnd);
-    unsafe {
-        ShowWindow(hwnd, SW_SHOW);
-    }
-    std::thread::spawn(move || {
-        let mut previous = None;
-        let mut core = catalog.preferences(ID);
-        let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
-        loop {
-            let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
-                Ok(cmd) => {
-                    let status = perform(&catalog, cmd).unwrap_or_else(|e| {
-                        if e.kind() == io::ErrorKind::ConnectionAborted {
-                            "Нет ответа от Bridge. Проверьте, открылась ли программа."
-                        } else if e.kind() == io::ErrorKind::PermissionDenied {
-                            "Связь отключена"
-                        } else {
-                            "Не удалось выполнить команду. Проверьте установку."
-                        }
-                    });
-                    (catalog.list(), status)
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let next = catalog.preferences(ID);
-                    let settings_changed = core != next;
-                    if settings_changed {
-                        core = next;
-                        unsafe {
-                            PostMessageW(target as HWND, WM_SETTINGCHANGE, 0, 0);
-                        }
-                    }
-                    let Some(items) = subscription
-                        .poll(&catalog)
-                        .or_else(|| settings_changed.then(|| catalog.list()))
-                    else {
-                        let current = flow_label(&catalog);
-                        if current != previous {
-                            let payload = serde_json::json!(current);
-                            if publish
-                                .send(format!("window.updateFlow({payload})"))
-                                .is_err()
+    desktop::open(
+        "native. / Run",
+        (666., 468.),
+        (460., 310.),
+        false,
+        "Поиск приложений и действий",
+        Box::new(move |_target| {
+            let (send, events) = mpsc::sync_channel::<Command>(32);
+            let (publish, updates) = async_channel::bounded::<Value>(8);
+            std::thread::spawn(move || {
+                let mut previous = None;
+                let mut core = catalog.preferences(ID);
+                let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
+                loop {
+                    let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
+                        Ok(cmd) => {
+                            let status = perform(&catalog, cmd).unwrap_or_else(|e| {
+                                if e.kind() == io::ErrorKind::ConnectionAborted {
+                                    "Нет ответа от Bridge. Проверьте, открылась ли программа."
+                                } else if e.kind() == io::ErrorKind::PermissionDenied {
+                                    "Связь отключена"
+                                } else {
+                                    "Не удалось выполнить команду. Проверьте установку."
+                                }
+                            });
                             {
-                                break;
+                                subscription.poll(&catalog);
+                                (subscription.current().apps.clone(), status)
                             }
-                            unsafe {
-                                PostMessageW(target as HWND, UPDATE, 0, 0);
-                            }
-                            previous = current;
                         }
-                        continue;
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let next = catalog.preferences(ID);
+                            let settings_changed = core != next;
+                            if settings_changed {
+                                core = next;
+                            }
+                            let Some(items) = subscription
+                                .poll(&catalog)
+                                .or_else(|| settings_changed.then(|| catalog.list()))
+                            else {
+                                let current = flow_label(&catalog);
+                                if current != previous {
+                                    let payload = serde_json::json!(current);
+                                    if publish.send_blocking(json!({"flowOnly":payload})).is_err() {
+                                        break;
+                                    }
+
+                                    previous = current;
+                                }
+                                continue;
+                            };
+                            (items, "")
+                        }
                     };
-                    (items, "")
+                    previous = flow_label(&catalog);
+                    let payload = serde_json::json!({"core":core,"apps":apps,"manifests":subscription.current().manifests,"flow":previous,"status":status});
+                    if publish.send_blocking(payload).is_err() {
+                        break;
+                    }
                 }
-            };
-            previous = flow_label(&catalog);
-            let payload =
-                serde_json::json!({"core":core,"apps":apps,"flow":previous,"status":status});
-            if publish.send(format!("window.render({payload})")).is_err() {
-                break;
-            }
-            unsafe {
-                PostMessageW(target as HWND, UPDATE, 0, 0);
-            }
-        }
-    });
-    unsafe {
-        let mut msg: MSG = zeroed();
-        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
-            if msg.hwnd == hwnd && msg.message == UPDATE {
-                while let Ok(js) = updates.try_recv() {
-                    VIEW.with_borrow(|slot| {
-                        if let Some(v) = slot {
-                            let _ = v.evaluate_script(&js);
-                        }
-                    });
-                }
-                continue;
-            }
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-    }
-    VIEW.with_borrow_mut(Option::take);
+            });
+            let _ = send.try_send(Command::Refresh);
+            (
+                Box::new(move |v| {
+                    if let Ok(cmd) = serde_json::from_value::<Command>(v) {
+                        let _ = send.try_send(cmd);
+                    }
+                }),
+                updates,
+            )
+        }),
+    );
     Ok(())
 }
-
-// Read one anonymous SDK snapshot without touching Flow's private job list.
 fn flow_label(c: &Catalog) -> Option<String> {
     use native_contracts::flow;
     use std::io::Read;
@@ -307,4 +131,149 @@ fn flow_label(c: &Catalog) -> Option<String> {
         _ => return None,
     };
     Some(label.to_owned())
+}
+
+use native_ui::Icon;
+impl Desktop {
+    pub(crate) fn receive(&mut self, update: Value, _: &mut Window, _: &mut Context<Self>) {
+        if let Some(f) = update.get("flowOnly") {
+            self.data["flow"] = f.clone();
+            return;
+        }
+        self.theme_name = update["core"]["theme"].as_str().unwrap_or("system").into();
+        self.data = update;
+    }
+    fn choices(&self) -> Vec<(Icon, String, String, Value)> {
+        let mut rows = Vec::new();
+        let apps = self.data["apps"].as_array().into_iter().flatten();
+        if apps.clone().any(|a| a["id"] == ID && a["enabled"] == false) {
+            return rows;
+        }
+        let q = self.search.to_lowercase();
+        for app in apps.filter(|a| a["enabled"] == true && a["id"] != ID) {
+            let id = app["id"].as_str().unwrap_or_default();
+            let name = app["name"].as_str().unwrap_or(id);
+            let meta = self.data["manifests"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|m| m["id"] == id)
+                .unwrap_or(&Value::Null);
+            let help = if id == "native.flow" {
+                self.data["flow"].as_str()
+            } else {
+                None
+            }
+            .or_else(|| meta["help"].as_str())
+            .unwrap_or("Открыть приложение");
+            let tags = match id {
+                "native.pack" => "zip 7z rar архив распаковать",
+                "native.path" => "проводник папки",
+                "native.flow" => "очередь копирование",
+                "native.clip" => "буфер обмена",
+                "native.srez" => "снимок экрана",
+                _ => "",
+            };
+            let mut add = |icon, label: &str, cmd| {
+                let hay = format!("{label} {help} {tags} {id} {}", meta["tags"]).to_lowercase();
+                if q.split_whitespace().all(|word| hay.contains(word)) {
+                    rows.push((icon, label.to_string(), help.to_string(), cmd));
+                }
+            };
+            add(
+                match id {
+                    "native.path" => Icon::Folder,
+                    "native.clip" => Icon::Paste,
+                    "native.flow" => Icon::Copy,
+                    "native.srez" => Icon::Cut,
+                    "native.hub" => Icon::Home,
+                    _ => Icon::Play,
+                },
+                name,
+                json!({"cmd":"open","id":id}),
+            );
+            for a in app["actions"].as_array().into_iter().flatten() {
+                match a.as_str() {
+                    Some("srez.capture.open") => {
+                        add(Icon::Cut, "Srez · Сделать снимок", json!({"cmd":"capture"}));
+                        add(
+                            Icon::Settings,
+                            "Srez · Настройки",
+                            json!({"cmd":"settings"}),
+                        );
+                    }
+                    Some("clip.history.pause") => {
+                        add(
+                            Icon::Pause,
+                            "Clip · Приостановить историю",
+                            json!({"cmd":"pause","paused":true}),
+                        );
+                        add(
+                            Icon::Play,
+                            "Clip · Возобновить историю",
+                            json!({"cmd":"pause","paused":false}),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        rows
+    }
+    pub(crate) fn act(&mut self, a: Value, _: &mut Window, _: &mut Context<Self>) {
+        if a["ui"] == "enter" {
+            if let Some(row) = self.choices().get(self.selected) {
+                (self.send)(row.3.clone())
+            }
+        } else if a.get("cmd").is_some() {
+            (self.send)(a)
+        }
+    }
+    pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        match e.keystroke.key.as_str() {
+            "up" => self.select(self.choices().len(), -1),
+            "down" => self.select(self.choices().len(), 1),
+            "escape" if self.search.is_empty() => w.remove_window(),
+            "escape" => self.reset(w, cx),
+            "f5" => (self.send)(json!({"cmd":"refresh"})),
+            _ => {}
+        }
+    }
+    pub(crate) fn draw(
+        &mut self,
+        shell: Div,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let rows = self.choices();
+        self.selected = self.selected.min(rows.len().saturating_sub(1));
+        let mut pane = self.panel();
+        if rows.is_empty() {
+            pane = pane.child(
+                self.item()
+                    .child(self.labels("Нет доступных действий", "Проверьте запрос и связи в Hub")),
+            )
+        }
+        for (i, (icon, title, sub, cmd)) in rows.into_iter().enumerate() {
+            pane = pane.child(
+                self.row(format!("choice-{i}"), i == self.selected, cmd, cx)
+                    .child(self.theme.icon(icon))
+                    .child(self.labels(title, sub))
+                    .when(i == self.selected, |s| s.child(self.caption("Enter"))),
+            );
+        }
+        shell
+            .child(
+                self.theme
+                    .toolbar()
+                    .child(self.heading("Run"))
+                    .child(self.filter())
+                    .child(self.button("refresh", "Обновить", false, json!({"cmd":"refresh"}), cx)),
+            )
+            .child(pane)
+            .child(self.theme.status_bar(
+                self.data["status"].as_str().unwrap_or("").to_string(),
+                "↑ ↓   Выбор     Esc   Закрыть",
+            ))
+    }
 }

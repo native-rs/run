@@ -209,7 +209,10 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             "Не удалось выполнить команду. Проверьте установку."
                         }
                     });
-                    (catalog.list(), status)
+                    {
+                        subscription.poll(&catalog);
+                        (subscription.current().apps.clone(), status)
+                    }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -245,8 +248,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
             previous = flow_label(&catalog);
-            let payload =
-                serde_json::json!({"core":core,"apps":apps,"flow":previous,"status":status});
+            let payload = serde_json::json!({"core":core,"apps":apps,"manifests":subscription.current().manifests,"flow":previous,"status":status});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }

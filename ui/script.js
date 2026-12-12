@@ -9,7 +9,7 @@ function button(text,cls,cmd,params){
  const b=node("button",cls,text);b.type="button";b.onclick=()=>send(cmd,params);
  b.dataset.key=cmd+JSON.stringify(params);return b
 }
-let apps=[],selected=0;
+let apps=[],selected=0,payloadMeta=new Map();
 function choose(i){
  const buttons=items.querySelectorAll(".result");
  if(!buttons.length){query.removeAttribute("aria-activedescendant");return}
@@ -33,9 +33,9 @@ function draw(){
  byId("count").textContent=launcher?"↑ ↓   Выбор     Enter   Открыть":"Установлено · "+entries.length;
  const match=s=>s.toLocaleLowerCase("ru").includes(q);
  for(const app of entries){
-  const help=names[app.id]||"Утилита native.";
+  const help=payloadMeta.get(app.id)?.help||names[app.id]||"Утилита native.";
   const isFlow=app.id==="native.flow"&&app.enabled&&app.actions.includes("flow.transfer.get_status");
-  const search=help+(isFlow?" очередь передача перемещение копировать перенести":"");
+  const search=help+" "+(payloadMeta.get(app.id)?.tags||"")+(isFlow?" очередь передача перемещение копировать перенести":"");
   const cmds=[["Открыть","open",{id:app.id}]];
   if(app.actions.includes("srez.capture.open"))cmds.push(["Снимок","capture",{}],["Настройки","settings",{}]);
   if(app.actions.includes("clip.history.pause"))cmds.push(["Пауза","pause",{paused:true}],["Возобновить","pause",{paused:false}]);
@@ -46,7 +46,7 @@ function draw(){
     if(!match(label+" "+search+" "+app.id))continue;
     const b=button(label,"result",cmd,args);const detail=node("small","",help);
     if(isFlow){detail.id="flow-state";detail.textContent=flowLabel||help}
-    const mark=byId(app.id)?.content?.cloneNode(true);
+    const mark=(byId(app.id)||byId("native.extension")).content.cloneNode(true);
     if(mark)b.prepend(mark);
     b.append(detail);
     b.id="r"+items.childElementCount;b.setAttribute("role","option");items.append(b);
@@ -74,7 +74,7 @@ function draw(){
   }
   const folder=button("Папка","","folder",{id:app.id});folder.title=app.executable;controls.append(folder);
   if(app.enabled)controls.append(button("Открыть","primary","open",{id:app.id}));
-  const symbol=byId(app.id)?.content?.cloneNode(true);
+  const symbol=(byId(app.id)||byId("native.extension")).content.cloneNode(true);
   row.append(toggle);if(symbol)row.append(symbol);row.append(label,controls);items.append(row);
  }
  empty.hidden=items.childElementCount>0;
@@ -86,6 +86,7 @@ window.render=payload=>{
  document.documentElement.dataset.theme=payload.core?.theme||"system";
  const quiet=payload.core?.notifications===false && payload.status==="Команда передана";
  flowLabel=payload.flow||"";
+ payloadMeta=new Map((payload.manifests||[]).map(m=>[m.id,m]));
  apps=payload.apps;byId("status").textContent=(!quiet&&payload.status)||(launcher?"Поиск по названию и действию":"Связи на этом компьютере");draw()
 };
 query.oninput=()=>{selected=0;draw()};

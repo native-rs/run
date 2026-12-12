@@ -11,6 +11,6 @@
 
 ## Предварительная сборка
 
-[Установщик Windows 11 x64 и проверка](https://github.com/native-rs/run/actions/workflows/windows.yml) · требуется WebView2.
+[Установщик Windows 11 x64 и проверка](https://github.com/native-rs/run/actions/workflows/windows.yml) · Rust и GPUI.
 
 `cargo test --locked` проверяет обработку команд. Для локальной сборки выполни `cargo build --release --locked`, затем собери setup.iss через Inno Setup 6. Ресурсы и параметры тестовой установки описаны в .github/workflows/windows.yml.

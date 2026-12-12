@@ -56,8 +56,10 @@ fn chrome(hwnd: HWND) {
     let _ = apply_chrome(
         hwnd as isize,
         WindowChrome {
-            dark_mode: native_bridge::theme::detect_system_theme()
-                == native_bridge::theme::SystemTheme::Dark,
+            dark_mode: native_contracts::core::preferences(ID).theme.dark(
+                native_bridge::theme::detect_system_theme()
+                    == native_bridge::theme::SystemTheme::Dark,
+            ),
             ..Default::default()
         },
     );
@@ -193,6 +195,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     std::thread::spawn(move || {
         let mut previous = None;
+        let mut core = catalog.preferences(ID);
         let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
         loop {
             let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
@@ -210,7 +213,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let Some(items) = subscription.poll(&catalog) else {
+                    let next = catalog.preferences(ID);
+                    let settings_changed = core != next;
+                    if settings_changed {
+                        core = next;
+                        unsafe {
+                            PostMessageW(target as HWND, WM_SETTINGCHANGE, 0, 0);
+                        }
+                    }
+                    let Some(items) = subscription
+                        .poll(&catalog)
+                        .or_else(|| settings_changed.then(|| catalog.list()))
+                    else {
                         let current = flow_label(&catalog);
                         if current != previous {
                             let payload = serde_json::json!(current);
@@ -231,7 +245,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
             previous = flow_label(&catalog);
-            let payload = serde_json::json!({"apps":apps,"flow":previous,"status":status});
+            let payload =
+                serde_json::json!({"core":core,"apps":apps,"flow":previous,"status":status});
             if publish.send(format!("window.render({payload})")).is_err() {
                 break;
             }

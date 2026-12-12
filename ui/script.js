@@ -81,8 +81,10 @@ function draw(){
  if(focus)Array.from(items.querySelectorAll("button")).find(el=>el.dataset.key===focus)?.focus({preventScroll:true});
 }
 window.render=payload=>{
+ document.documentElement.dataset.theme=payload.core?.theme||"system";
+ const quiet=payload.core?.notifications===false && payload.status==="Команда передана";
  flowLabel=payload.flow||"";
- apps=payload.apps;byId("status").textContent=payload.status||(launcher?"Поиск по названию и действию":"Связи на этом компьютере");draw()
+ apps=payload.apps;byId("status").textContent=(!quiet&&payload.status)||(launcher?"Поиск по названию и действию":"Связи на этом компьютере");draw()
 };
 query.oninput=()=>{selected=0;draw()};
 byId("reload").onclick=()=>send("refresh");

@@ -46,6 +46,8 @@ function draw(){
     if(!match(label+" "+search+" "+app.id))continue;
     const b=button(label,"result",cmd,args);const detail=node("small","",help);
     if(isFlow){detail.id="flow-state";detail.textContent=flowLabel||help}
+    const mark=byId(app.id)?.content?.cloneNode(true);
+    if(mark)b.prepend(mark);
     b.append(detail);
     b.id="r"+items.childElementCount;b.setAttribute("role","option");items.append(b);
    }

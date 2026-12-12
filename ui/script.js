@@ -3,7 +3,7 @@ const byId=id=>document.getElementById(id);
 const query=byId("query"),items=byId("items"),empty=byId("empty");
 const id=document.body.dataset.id,launcher=id==="native.run";
 const send=(cmd,params={})=>window.ipc.postMessage(JSON.stringify({cmd,...params}));
-const names={"native.flow":"Копирование и перенос","native.path":"Файлы и папки","native.pack":"Архивы ZIP","native.srez":"Снимки и видео","native.clip":"История буфера","native.hub":"Управление приложениями","native.run":"Поиск команд"};
+const names={"native.flow":"Копирование и перенос","native.path":"Файлы и папки","native.pack":"Архивы ZIP, TAR и TAR.GZ","native.srez":"Снимки и видео","native.clip":"История буфера","native.hub":"Управление приложениями","native.run":"Поиск команд"};
 function node(tag,cls,text=""){const el=document.createElement(tag);el.className=cls;el.textContent=text;return el}
 function button(text,cls,cmd,params){
  const b=node("button",cls,text);b.type="button";b.onclick=()=>send(cmd,params);
@@ -35,7 +35,7 @@ function draw(){
  for(const app of entries){
   const help=payloadMeta.get(app.id)?.help||names[app.id]||"Утилита native.";
   const isFlow=app.id==="native.flow"&&app.enabled&&app.actions.includes("flow.transfer.get_status");
-  const search=help+" "+(payloadMeta.get(app.id)?.tags||"")+(isFlow?" очередь передача перемещение копировать перенести":"");
+  const search=help+(app.id==="native.pack"?" tgz gzip распаковка архиватор":"")+" "+(payloadMeta.get(app.id)?.tags||"")+(isFlow?" очередь передача перемещение копировать перенести":"");
   const cmds=[["Открыть","open",{id:app.id}]];
   if(app.actions.includes("srez.capture.open"))cmds.push(["Снимок","capture",{}],["Настройки","settings",{}]);
   if(app.actions.includes("clip.history.pause"))cmds.push(["Пауза","pause",{paused:true}],["Возобновить","pause",{paused:false}]);

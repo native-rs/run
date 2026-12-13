@@ -5,7 +5,7 @@
 
 # Run
 
-**[Скачать Run 0.2.0 Preview для Windows 11 x64](https://github.com/native-rs/run/releases/download/v0.2.0/Run-Preview-Setup-0.2.0-x64.exe)** · [SHA-256](https://github.com/native-rs/run/releases/download/v0.2.0/Run-Preview-Setup-0.2.0-x64.exe.sha256) · [Все выпуски](https://github.com/native-rs/run/releases)
+**[Скачать Run 0.2.1 Preview для Windows 11 x64](https://github.com/native-rs/run/releases/download/v0.2.1/Run-Preview-Setup-0.2.1-x64.exe)** · [SHA-256](https://github.com/native-rs/run/releases/download/v0.2.1/Run-Preview-Setup-0.2.1-x64.exe.sha256) · [Все выпуски](https://github.com/native-rs/run/releases)
 
 Открой Run, набери название установленной утилиты или команды. Выбери действие стрелками и нажми Enter. Доступны запуск, настройки Среза, снимок и управление записью истории Clip. Список автоматически учитывает выключенные в Hub связи.
 

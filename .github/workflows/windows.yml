@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 296c36a96ccdb2380edaf192a800d2660bd26747
+  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
 jobs:
   desktop:
     runs-on: windows-latest

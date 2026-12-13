@@ -1,0 +1,11 @@
+{
+  "id": "native.run",
+  "name": "Run",
+  "version": "0.0.0",
+  "summary": "Поиск приложений и команд",
+  "exe": "Run.exe",
+  "dir": "native\\Run Preview",
+  "arp": "native.Run.Preview_is1",
+  "display": "Run Preview",
+  "register": ["--native-register"]
+}

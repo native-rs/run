@@ -1,10 +1,17 @@
 use super::*;
-use crate::desktop::{self, Desktop};
-use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, prelude::*};
+use gpui::{prelude::*, *};
 use native_bridge::instance::SingleInstance;
+use native_ui::{
+    Icon, Profile, ThemeMode,
+    gpui_kit::{
+        Button, Frame, InputEvent, InputState, List, ListRow, NativeTheme, TextField, WindowSpec,
+        dip, gpui_rgb, init, open_window,
+    },
+};
 use serde_json::{Value, json};
-use std::{ptr::null, sync::mpsc, time::Duration};
+use std::{ptr::null, sync::Arc, sync::mpsc, time::Duration};
 use windows_sys::{Win32::UI::WindowsAndMessaging::*, w};
+
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _guard = match SingleInstance::acquire(&ID[7..]) {
         Ok(g) => g,
@@ -21,86 +28,78 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => return Err(e.into()),
     };
     let catalog = Catalog::current()?;
-    if ID == "native.hub" {
-        std::thread::spawn(|| {
-            let _ = native_bridge::host::serve(false);
-        });
-    }
-    desktop::open(
-        "native. / Run",
-        (666., 468.),
-        (460., 310.),
-        false,
-        "Поиск приложений и действий",
-        Box::new(move |_target| {
-            let (send, events) = mpsc::sync_channel::<Command>(32);
-            let (publish, updates) = async_channel::bounded::<Value>(8);
-            std::thread::spawn(move || {
-                let mut previous = None;
-                let mut core = catalog.preferences(ID);
-                let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
-                loop {
-                    let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
-                        Ok(cmd) => {
-                            let status = perform(&catalog, cmd).unwrap_or_else(|e| {
-                                if e.kind() == io::ErrorKind::ConnectionAborted {
-                                    "Нет ответа от Bridge. Проверьте, открылась ли программа."
-                                } else if e.kind() == io::ErrorKind::PermissionDenied {
-                                    "Связь отключена"
-                                } else {
-                                    "Не удалось выполнить команду. Проверьте установку."
-                                }
-                            });
-                            {
-                                subscription.poll(&catalog);
-                                (subscription.current().apps.clone(), status)
-                            }
+    let (send, events) = mpsc::sync_channel::<Command>(32);
+    let (publish, updates) = async_channel::bounded::<Value>(8);
+    std::thread::spawn(move || {
+        let mut previous = None;
+        let mut core = catalog.preferences(ID);
+        let mut subscription = native_contracts::runtime::Subscription::new(&catalog);
+        loop {
+            let (apps, status) = match events.recv_timeout(Duration::from_secs(2)) {
+                Ok(cmd) => {
+                    let status = perform(&catalog, cmd).unwrap_or_else(|e| {
+                        if e.kind() == io::ErrorKind::ConnectionAborted {
+                            "Нет ответа от Bridge. Проверьте, открылась ли программа."
+                        } else if e.kind() == io::ErrorKind::PermissionDenied {
+                            "Связь отключена"
+                        } else {
+                            "Не удалось выполнить команду. Проверьте установку."
                         }
-                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        Err(mpsc::RecvTimeoutError::Timeout) => {
-                            let next = catalog.preferences(ID);
-                            let settings_changed = core != next;
-                            if settings_changed {
-                                core = next;
-                            }
-                            let Some(items) = subscription
-                                .poll(&catalog)
-                                .or_else(|| settings_changed.then(|| catalog.list()))
-                            else {
-                                let current = flow_label(&catalog);
-                                if current != previous {
-                                    let payload = serde_json::json!(current);
-                                    if publish.send_blocking(json!({"flowOnly":payload})).is_err() {
-                                        break;
-                                    }
-
-                                    previous = current;
-                                }
-                                continue;
-                            };
-                            (items, "")
-                        }
-                    };
-                    previous = flow_label(&catalog);
-                    let payload = serde_json::json!({"core":core,"apps":apps,"manifests":subscription.current().manifests,"flow":previous,"status":status});
-                    if publish.send_blocking(payload).is_err() {
-                        break;
-                    }
+                    });
+                    subscription.poll(&catalog);
+                    (subscription.current().apps.clone(), status)
                 }
-            });
-            let _ = send.try_send(Command::Refresh);
-            (
-                Box::new(move |v| {
-                    if let Ok(cmd) = serde_json::from_value::<Command>(v) {
-                        let _ = send.try_send(cmd);
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let next = catalog.preferences(ID);
+                    let settings_changed = core != next;
+                    if settings_changed {
+                        core = next;
                     }
-                }),
-                updates,
-            )
-        }),
-    );
+                    let Some(items) = subscription
+                        .poll(&catalog)
+                        .or_else(|| settings_changed.then(|| catalog.list()))
+                    else {
+                        let current = flow_label(&catalog);
+                        if current != previous {
+                            let payload = serde_json::json!(current);
+                            if publish.send_blocking(json!({"flowOnly":payload})).is_err() {
+                                break;
+                            }
+                            previous = current;
+                        }
+                        continue;
+                    };
+                    (items, "")
+                }
+            };
+            previous = flow_label(&catalog);
+            let payload = serde_json::json!({
+                "core": core,
+                "apps": apps,
+                "manifests": subscription.current().manifests,
+                "flow": previous,
+                "status": status,
+            });
+            if publish.send_blocking(payload).is_err() {
+                break;
+            }
+        }
+    });
+    let _ = send.try_send(Command::Refresh);
+
+    gpui_platform::application().run(move |cx| {
+        init(Profile::default(), cx);
+        let send = Arc::new(send);
+        open_window(
+            WindowSpec::new("native. / Run", 666., 468.).min_size(460., 310.),
+            cx,
+            move |window, cx| RunView::new(send, updates, window, cx),
+        );
+    });
     Ok(())
 }
+
 fn flow_label(c: &Catalog) -> Option<String> {
     use native_contracts::flow;
     use std::io::Read;
@@ -133,16 +132,95 @@ fn flow_label(c: &Catalog) -> Option<String> {
     Some(label.to_owned())
 }
 
-use native_ui::Icon;
-impl Desktop {
-    pub(crate) fn receive(&mut self, update: Value, _: &mut Window, _: &mut Context<Self>) {
+struct RunView {
+    data: Value,
+    query: Entity<InputState>,
+    focus: FocusHandle,
+    search: String,
+    selected: usize,
+    send: Arc<mpsc::SyncSender<Command>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl RunView {
+    fn new(
+        send: Arc<mpsc::SyncSender<Command>>,
+        updates: async_channel::Receiver<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let query = cx.new(|cx| InputState::new("Поиск приложений и действий", cx));
+        let focus = cx.focus_handle();
+        query.update(cx, |v, cx| v.focus(window, cx));
+        let subscriptions = vec![cx.subscribe_in(
+            &query,
+            window,
+            |this, q, e: &InputEvent, _, cx| {
+                match e {
+                    InputEvent::Change => {
+                        this.search = q.read(cx).value().to_string();
+                        this.selected = 0;
+                    }
+                    InputEvent::Submit => this.run_selected(),
+                }
+                cx.notify();
+            },
+        )];
+        cx.spawn_in(window, async move |view, cx| {
+            while let Ok(update) = updates.recv().await {
+                if view
+                    .update_in(cx, |this, _, cx| {
+                        this.receive(update, cx);
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self {
+            data: json!({}),
+            query,
+            focus,
+            search: String::new(),
+            selected: 0,
+            send,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn receive(&mut self, update: Value, cx: &mut Context<Self>) {
         if let Some(f) = update.get("flowOnly") {
             self.data["flow"] = f.clone();
             return;
         }
-        self.theme_name = update["core"]["theme"].as_str().unwrap_or("system").into();
+        let mode = match update["core"]["theme"].as_str() {
+            Some("dark") => ThemeMode::Dark,
+            Some("light") => ThemeMode::Light,
+            _ => ThemeMode::System,
+        };
+        let mut profile = NativeTheme::get(cx).profile;
+        if profile.mode != mode {
+            profile.mode = mode;
+            NativeTheme::set_profile(profile, cx);
+        }
         self.data = update;
     }
+
+    fn dispatch(&self, value: Value) {
+        if let Ok(cmd) = serde_json::from_value::<Command>(value) {
+            let _ = self.send.try_send(cmd);
+        }
+    }
+
+    fn run_selected(&self) {
+        if let Some(row) = self.choices().get(self.selected) {
+            self.dispatch(row.3.clone());
+        }
+    }
+
     fn choices(&self) -> Vec<(Icon, String, String, Value)> {
         let mut rows = Vec::new();
         let apps = self.data["apps"].as_array().into_iter().flatten();
@@ -220,60 +298,120 @@ impl Desktop {
         }
         rows
     }
-    pub(crate) fn act(&mut self, a: Value, _: &mut Window, _: &mut Context<Self>) {
-        if a["ui"] == "enter" {
-            if let Some(row) = self.choices().get(self.selected) {
-                (self.send)(row.3.clone())
-            }
-        } else if a.get("cmd").is_some() {
-            (self.send)(a)
-        }
-    }
-    pub(crate) fn key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        match e.keystroke.key.as_str() {
-            "up" => self.select(self.choices().len(), -1),
-            "down" => self.select(self.choices().len(), 1),
-            "escape" if self.search.is_empty() => w.remove_window(),
-            "escape" => self.reset(w, cx),
-            "f5" => (self.send)(json!({"cmd":"refresh"})),
-            _ => {}
-        }
-    }
-    pub(crate) fn draw(
-        &mut self,
-        shell: Div,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let rows = self.choices();
-        self.selected = self.selected.min(rows.len().saturating_sub(1));
-        let mut pane = self.panel();
-        if rows.is_empty() {
-            pane = pane.child(
-                self.item()
-                    .child(self.labels("Нет доступных действий", "Проверьте запрос и связи в Hub")),
-            )
-        }
-        for (i, (icon, title, sub, cmd)) in rows.into_iter().enumerate() {
-            pane = pane.child(
-                self.row(format!("choice-{i}"), i == self.selected, cmd, cx)
-                    .child(self.theme.icon(icon))
-                    .child(self.labels(title, sub))
-                    .when(i == self.selected, |s| s.child(self.caption("Enter"))),
-            );
-        }
-        shell
+}
+
+impl Render for RunView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = NativeTheme::get(cx);
+        let (c, m, ty) = (
+            theme.tokens.colors,
+            theme.tokens.metrics,
+            theme.tokens.typography,
+        );
+        let choices = self.choices();
+        self.selected = self.selected.min(choices.len().saturating_sub(1));
+        let commands: Arc<Vec<Value>> = Arc::new(choices.iter().map(|r| r.3.clone()).collect());
+        let rows: Vec<ListRow> = choices
+            .into_iter()
+            .enumerate()
+            .map(|(i, (icon, title, sub, _))| {
+                let mut row = ListRow::new(title).subtitle(sub).icon(icon);
+                if i == self.selected {
+                    row = row.detail("Enter");
+                }
+                row
+            })
+            .collect();
+
+        let cmds_open = commands.clone();
+        let list = List::new("run-list", rows)
+            .selected([self.selected])
+            .empty("Нет доступных действий. Проверьте запрос и связи в Hub.")
+            .on_select(cx.listener(|this, rows: &Vec<usize>, _, cx| {
+                if let Some(&idx) = rows.first() {
+                    this.selected = idx;
+                    cx.notify();
+                }
+            }))
+            .on_open(cx.listener(move |this, idx: &usize, _, _| {
+                if let Some(cmd) = cmds_open.get(*idx) {
+                    this.dispatch(cmd.clone());
+                }
+            }));
+
+        let toolbar = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(dip(m.gap_sm))
+            .px(dip(m.gap_md))
+            .py(dip(m.gap_sm))
+            .border_b_1()
+            .border_color(gpui_rgb(c.rule))
+            .flex_shrink_0()
             .child(
-                self.theme
-                    .toolbar()
-                    .child(self.heading("Run"))
-                    .child(self.filter())
-                    .child(self.button("refresh", "Обновить", false, json!({"cmd":"refresh"}), cx)),
+                div().flex_1().min_w_0().child(
+                    TextField::new(&self.query)
+                        .icon(Icon::Search)
+                        .clearable("Очистить поиск"),
+                ),
             )
-            .child(pane)
-            .child(self.theme.status_bar(
-                self.data["status"].as_str().unwrap_or("").to_string(),
-                "↑ ↓   Выбор     Esc   Закрыть",
-            ))
+            .child(
+                Button::new("run-refresh", "Обновить")
+                    .icon(Icon::Refresh)
+                    .on_click(cx.listener(|this, _, _, _| {
+                        this.dispatch(json!({"cmd":"refresh"}));
+                    })),
+            );
+
+        let status = self.data["status"].as_str().unwrap_or("");
+        let footer = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(dip(m.compact_height))
+            .px(dip(m.gap_md))
+            .border_t_1()
+            .border_color(gpui_rgb(c.rule))
+            .text_size(dip(ty.secondary_size))
+            .text_color(gpui_rgb(c.muted))
+            .flex_shrink_0()
+            .child(status.to_owned())
+            .child("↑ ↓ · Выбор     Enter · Запустить     Esc · Закрыть");
+
+        let content = div()
+            .id("run-content")
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                let len = this.choices().len();
+                match e.keystroke.key.as_str() {
+                    "up" if len > 0 => {
+                        this.selected = this.selected.saturating_sub(1);
+                        cx.notify();
+                    }
+                    "down" if len > 0 => {
+                        this.selected = (this.selected + 1).min(len - 1);
+                        cx.notify();
+                    }
+                    "escape" if this.search.is_empty() => w.remove_window(),
+                    "escape" => {
+                        this.search.clear();
+                        this.selected = 0;
+                        this.query.update(cx, |v, cx| v.set_value("", w, cx));
+                        cx.notify();
+                    }
+                    "f5" => this.dispatch(json!({"cmd":"refresh"})),
+                    _ => {}
+                }
+            }))
+            .child(toolbar)
+            .child(div().flex_1().min_h_0().p(dip(m.gap_xs)).child(list))
+            .child(footer);
+
+        Frame::new("Run").content(content)
     }
 }

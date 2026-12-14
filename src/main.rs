@@ -46,9 +46,6 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     }
 }
 #[cfg(windows)]
-#[path = "../vendor/native-desktop/mod.rs"]
-mod desktop;
-#[cfg(windows)]
 mod window;
 fn main() {
     if std::env::args_os()

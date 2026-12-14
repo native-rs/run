@@ -428,7 +428,15 @@ impl Render for RunView {
                 }
             }))
             .child(toolbar)
-            .child(div().flex_1().min_h_0().p(dip(m.gap_xs)).child(list))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .p(dip(m.gap_xs))
+                    .child(list),
+            )
             .child(footer);
 
         Frame::new("Run").content(content)

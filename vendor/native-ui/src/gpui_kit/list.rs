@@ -241,7 +241,7 @@ impl RenderOnce for List {
             anchor: 0,
             menu: None,
         });
-        let (focus, scroll, cursor, open_menu, room) = {
+        let (focus, scroll, mut cursor, open_menu, room) = {
             let s = state.read(cx);
             (
                 s.focus.clone(),
@@ -264,6 +264,14 @@ impl RenderOnce for List {
         } else {
             1
         };
+        if self.selected.len() == 1 {
+            let ext = self.selected[0].min(len - 1);
+            if ext != cursor {
+                cursor = ext;
+                state.update(cx, |s, _| s.cursor = ext);
+                scroll.scroll_to_item(ext / columns, ScrollStrategy::Nearest);
+            }
+        }
         // A row whose button has the focus is the active row: the page keys start from it.
         let held = state
             .read(cx)

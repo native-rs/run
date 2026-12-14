@@ -327,11 +327,17 @@ impl Render for RunView {
         let list = List::new("run-list", rows)
             .selected([self.selected])
             .empty("Нет доступных действий. Проверьте запрос и связи в Hub.")
-            .on_select(cx.listener(|this, rows: &Vec<usize>, _, cx| {
+            .on_select(cx.listener(|this, rows: &Vec<usize>, w, cx| {
                 if let Some(&idx) = rows.first() {
                     this.selected = idx;
-                    cx.notify();
+                } else if this.search.is_empty() {
+                    w.remove_window();
+                } else {
+                    this.search.clear();
+                    this.selected = 0;
+                    this.query.update(cx, |v, cx| v.set_value("", w, cx));
                 }
+                cx.notify();
             }))
             .on_open(cx.listener(move |this, idx: &usize, _, _| {
                 if let Some(cmd) = cmds_open.get(*idx) {
@@ -387,14 +393,27 @@ impl Render for RunView {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+                let key = &e.keystroke;
+                if key.key == "f" && key.modifiers.control && !key.modifiers.alt {
+                    this.query.update(cx, |v, cx| {
+                        v.focus(w, cx);
+                        v.select_all(w, cx);
+                    });
+                    cx.stop_propagation();
+                    return;
+                }
                 let len = this.choices().len();
-                match e.keystroke.key.as_str() {
+                match key.key.as_str() {
                     "up" if len > 0 => {
-                        this.selected = this.selected.saturating_sub(1);
+                        this.selected = if this.selected == 0 {
+                            len - 1
+                        } else {
+                            this.selected - 1
+                        };
                         cx.notify();
                     }
                     "down" if len > 0 => {
-                        this.selected = (this.selected + 1).min(len - 1);
+                        this.selected = (this.selected + 1) % len;
                         cx.notify();
                     }
                     "escape" if this.search.is_empty() => w.remove_window(),

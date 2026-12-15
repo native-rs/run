@@ -1,0 +1,135 @@
+name: Recheck exact Run V3 installer source
+on:
+  push:
+    branches:
+      - installer/v3-run-recheck
+permissions:
+  actions: read
+  contents: read
+jobs:
+  desktop:
+    if: github.repository == 'native-rs/run' && github.ref == 'refs/heads/installer/v3-run-recheck'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PILOT_HEAD: 8d9c7c2d0d057f2348c7e9901abced61e84119c3
+      PILOT_RUN: '49583495652'
+      PILOT_JOB: '152681045792'
+      SDK_REV: 6ea46237316e0280f25d5ad70cd5cfb167760852
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: '4'
+          persist-credentials: 'false'
+      - name: Confirm the original Run source and absent build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$PILOT_HEAD" HEAD
+          expected=$'.github/workflows/run-v3-recheck.yml\nscripts/check-v3-preview.ps1'
+          [[ "$(git diff --name-only "$PILOT_HEAD" HEAD)" == "$expected" ]]
+          git diff --exit-code HEAD -- Cargo.toml Cargo.lock src vendor assets setup.json scripts .github/workflows/run-v3-recheck.yml
+          repo="$GITHUB_REPOSITORY"
+          gh api "repos/$repo/actions/runs/$PILOT_RUN" | jq -e --arg head "$PILOT_HEAD" '
+            .event == "push" and .status == "completed" and .conclusion == "failure" and .head_sha == $head and
+            .head_branch == "installer/v3-pilot" and .path == ".github/workflows/windows.yml" and .workflow_id == 451038441 and .run_attempt == 1
+          ' >/dev/null
+          gh api "repos/$repo/actions/jobs/$PILOT_JOB" | jq -e --arg run "$PILOT_RUN" --arg head "$PILOT_HEAD" '
+            .name == "desktop" and .status == "completed" and .conclusion == "failure" and
+            .run_id == ($run | tonumber) and .head_sha == $head and
+            any(.steps[]; .name == "Run cargo build --release --locked" and .conclusion == "success") and
+            any(.steps[]; .name == "Package native. Preview" and .conclusion == "success") and
+            any(.steps[]; .name == "Upgrade the official Run Preview to V3 and verify installed functionality" and .conclusion == "failure")
+          ' >/dev/null
+          gh api "repos/$repo/actions/runs/$PILOT_RUN/artifacts" | jq -e '.total_count == 0' >/dev/null
+      - name: Version the disposable V3 pilot binary
+        shell: pwsh
+        run: |
+          function Update-Version([string] $File, [string] $Regex, [int] $Count) {
+              $filePath = (Resolve-Path -LiteralPath $File).Path
+              $data = [IO.File]::ReadAllText($filePath)
+              $rx = [regex]::new($Regex)
+              if ($rx.Matches($data).Count -ne $Count) { throw "Unexpected source version in $File" }
+              [IO.File]::WriteAllText($filePath, $rx.Replace($data, '${1}0.2.2${2}'))
+          }
+          foreach ($manifest in @('Cargo.toml')) {
+              Update-Version $manifest '(?m)^(version = ")0\.2\.1(")(?=\r?$)' 1
+          }
+          Update-Version Cargo.lock '(?m)^(name = "(?:native-run)"\r?\nversion = ")0\.2\.1(")(?=\r?$)' 1
+      - run: |
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Pop-Location
+        name: Compile the original Windows application resource
+        shell: pwsh
+      - name: Rebuild exact pilot Run source under pinned Rust
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $PSVersionTable.PSVersion -lt [version]'7.4') {
+            throw 'Recheck needs disposable GitHub-hosted Windows and PowerShell 7.4+.'
+          }
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE) { throw 'Could not pin Rust toolchain' }
+          $desktop = cargo +1.100.1 tree --locked -e normal
+          if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
+          cargo +1.100.1 test --locked
+          if ($LASTEXITCODE) { throw 'Run tests failed' }
+          cargo +1.100.1 build --release --locked
+          if ($LASTEXITCODE) { throw 'Run Windows rebuild failed' }
+        shell: pwsh
+      - name: Rebuild and await the disposable V3 wrapper
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP "run-v3-recheck-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $stage = New-Item -ItemType Directory -Path (Join-Path $work 'files') -Force
+          $exe = Join-Path $stage.FullName 'Run.exe'
+          Copy-Item -LiteralPath target/release/Run.exe -Destination $exe
+          Copy-Item -LiteralPath vendor/native-desktop/LICENSE -Destination (Join-Path $stage.FullName 'gpui-apache.txt')
+          $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
+          $manifest.version = '0.2.2'
+          $manifestFile = Join-Path $work 'setup.json'
+          [IO.File]::WriteAllText($manifestFile,($manifest | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
+          $tools = Join-Path $work 'sdk'
+          cargo +1.100.1 install --git https://github.com/native-rs/sdk --rev $env:SDK_REV native-setup --locked --root $tools
+          if ($LASTEXITCODE) { throw 'Could not build the pinned SDK wrapper' }
+          $setup = Join-Path $work 'Run-Preview-Setup-0.2.2-x64.exe'
+          $engine = Join-Path $tools 'bin/native-setup.exe'
+          # The GUI-subsystem executable can return immediately when called with & in pwsh.
+          $packStart = [Diagnostics.ProcessStartInfo]::new($engine)
+          $packStart.UseShellExecute = $false
+          foreach ($part in @('pack','--manifest',$manifestFile,'--payload',$stage.FullName,'--out',$setup)) {
+            $packStart.ArgumentList.Add($part)
+          }
+          $packer = [Diagnostics.Process]::Start($packStart)
+          try {
+            if (!$packer.WaitForExit(120000)) { $packer.Kill(); throw 'Disposable wrapper packing timed out' }
+            if ($packer.ExitCode -ne 0) { throw "Disposable wrapper packing exited $($packer.ExitCode)" }
+          } finally { $packer.Dispose() }
+          if (!(Test-Path -LiteralPath $setup -PathType Leaf) -or !(Get-Item -LiteralPath $setup).Length) {
+            throw 'The awaited wrapper packer produced no installer'
+          }
+          $evidence = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'run-v3-recheck-evidence')
+          [ordered]@{
+            pilot_head=$env:PILOT_HEAD; pilot_run=$env:PILOT_RUN; sdk_rev=$env:SDK_REV; rust='1.100.1'
+            rebuilt_binary_sha256=(Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+            rebuilt_setup_sha256=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
+            setup_provenance='Same original pilot source and version override rebuilt; older Windows artifact not retained'
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $evidence.FullName 'source.json') -Encoding utf8NoBOM
+      - name: Check legacy shortcut and exact installed standalone Run after V3
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "run-v3-recheck-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          ./scripts/check-v3-preview.ps1 -Setup (Join-Path $work 'Run-Preview-Setup-0.2.2-x64.exe') `
+            -Binary (Join-Path $work 'files/Run.exe') -Evidence (Join-Path $env:RUNNER_TEMP 'run-v3-recheck-evidence')
+        timeout-minutes: 8
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: run-v3-recheck-diagnostics
+          path: ${{ runner.temp }}/run-v3-recheck-evidence
+          if-no-files-found: ignore

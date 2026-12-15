@@ -1,19 +1,35 @@
 name: Run
 on:
   push:
-    branches: [main]
+    branches: [main, installer/v3-pilot]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
+  NATIVE_SETUP_REV: ${{ github.repository == 'native-rs/run' && github.event_name == 'push' && github.ref == 'refs/heads/installer/v3-pilot' && '6ea46237316e0280f25d5ad70cd5cfb167760852' || '2854a4a754d070db15866ab7317e60e39a7a9147' }}
+  NATIVE_SETUP_PILOT: ${{ github.repository == 'native-rs/run' && github.event_name == 'push' && github.ref == 'refs/heads/installer/v3-pilot' }}
 jobs:
   desktop:
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
+      - name: Version the disposable V3 pilot binary
+        if: env.NATIVE_SETUP_PILOT == 'true'
+        shell: pwsh
+        run: |
+          function Update-Version([string] $File, [string] $Regex, [int] $Count) {
+              $filePath = (Resolve-Path -LiteralPath $File).Path
+              $data = [IO.File]::ReadAllText($filePath)
+              $rx = [regex]::new($Regex)
+              if ($rx.Matches($data).Count -ne $Count) { throw "Unexpected source version in $File" }
+              [IO.File]::WriteAllText($filePath, $rx.Replace($data, '${1}0.2.2${2}'))
+          }
+          foreach ($manifest in @('Cargo.toml')) {
+              Update-Version $manifest '(?m)^(version = ")0\.2\.1(")(?=\r?$)' 1
+          }
+          Update-Version Cargo.lock '(?m)^(name = "(?:native-run)"\r?\nversion = ")0\.2\.1(")(?=\r?$)' 1
       - run: |
           $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           Push-Location assets
@@ -27,6 +43,7 @@ jobs:
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Install, discover, launch and remove
+        if: env.NATIVE_SETUP_PILOT != 'true'
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (!(Test-Path $iscc)) { choco install innosetup -y --no-progress }
@@ -59,11 +76,12 @@ jobs:
           if ($p.ExitCode -or (Test-Path "$dir\Run.exe") -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
           (Get-FileHash $setup.FullName).Hash | Set-Content dist/SHA256.txt
       - uses: actions/upload-artifact@v5
+        if: env.NATIVE_SETUP_PILOT != 'true'
         with:
           name: native-run-setup
           path: dist/
       - uses: actions/upload-artifact@v5
-        if: always()
+        if: always() && env.NATIVE_SETUP_PILOT != 'true'
         with:
           name: native-run-window
           path: desktop.png
@@ -93,6 +111,7 @@ jobs:
           native-setup pack --manifest $file --payload $stage --out $asset | Out-Host
           if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty installer' }
       - name: Install, update and remove Run Preview
+        if: env.NATIVE_SETUP_PILOT != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -113,7 +132,30 @@ jobs:
           if (!(Test-Path "$dir\Run.exe")) { throw 'update failed' }
           Invoke-Wait "$dir\Uninstall.exe"
           if ((Test-Path "$dir\Run.exe") -or (Test-Path $key) -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
+      - name: Upgrade the official Run Preview to V3 and verify installed functionality
+        if: env.NATIVE_SETUP_PILOT == 'true'
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          ./scripts/check-v3-preview.ps1 `
+            -Setup 'dist/packages/Run-Preview-Setup-0.2.2-x64.exe' `
+            -Binary 'target/release/Run.exe' `
+            -Evidence "$env:RUNNER_TEMP/run-v3-pilot"
       - uses: actions/upload-artifact@v5
+        if: always() && env.NATIVE_SETUP_PILOT == 'true'
+        with:
+          name: run-v3-pilot-windows-evidence
+          path: ${{ runner.temp }}/run-v3-pilot
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v5
+        if: env.NATIVE_SETUP_PILOT == 'true'
+        with:
+          name: run-v3-pilot-DO-NOT-PUBLISH
+          path: dist/packages/Run-Preview-Setup-*-x64.exe*
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v5
+        if: env.NATIVE_SETUP_PILOT != 'true'
         with:
           name: preview-setup
           path: dist/packages/Run-Preview-Setup-*-x64.exe

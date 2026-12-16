@@ -1,0 +1,49 @@
+name: Test compact Run launcher
+on:
+  push:
+    branches: [qa/run-compact-launcher]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'native-rs/run' && github.ref == 'refs/heads/qa/run-compact-launcher'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require only scoped launcher UI and QA changes
+        run: |
+          $base='633763b70b18267f07f7eb98a5f387e022e7a2dd'
+          $allowed = '.github/workflows/qa-compact.yml','scripts/smoke-compact.ps1','src/layout.rs','src/window.rs','vendor/native-desktop/mod.rs'
+          if ((git rev-parse HEAD^) -cne $base -or ((git diff --name-only $base HEAD) -join '|') -cne ($allowed -join '|')) {
+            throw 'Unexpected baseline or changed paths'
+          }
+      - name: Build exact candidate and verify Rust geometry
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo +1.100.1 test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.100.1 build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Drive the actual Run keyboard and geometry in disposable Windows
+        shell: pwsh
+        run: |
+          & pwsh -NoLogo -NoProfile -STA -File ./scripts/smoke-compact.ps1 -Exe target/release/Run.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content evidence/proof.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: run-compact-desktop-proof
+          path: evidence/
+          if-no-files-found: warn

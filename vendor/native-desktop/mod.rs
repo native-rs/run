@@ -22,6 +22,7 @@ pub struct Desktop {
     pub query: Entity<InputState>,
     pub scroll: ScrollHandle,
     pub focus: FocusHandle,
+    pub refresh_focus: FocusHandle,
     pub selected: usize,
     pub page: String,
     pub search: String,
@@ -63,6 +64,7 @@ impl Desktop {
         cx.set_global(theme);
         let query = cx.new(|cx| InputState::new(placeholder, cx));
         let focus = cx.focus_handle();
+        let refresh_focus = cx.focus_handle();
         if placeholder.is_empty() {
             w.focus(&focus, cx);
         } else {
@@ -105,6 +107,7 @@ impl Desktop {
             hwnd,
             query,
             focus,
+            refresh_focus,
             send,
             selected: 0,
             page: "main".into(),

@@ -1,0 +1,68 @@
+name: "Run: upgrade the published 0.2.1 to the candidate"
+on:
+  push:
+    branches: [qa/run-historical-upgrade-62]
+permissions:
+  contents: read
+env:
+  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
+jobs:
+  historical:
+    if: github.repository == 'native-rs/run' && github.ref == 'refs/heads/qa/run-historical-upgrade-62'
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup override set 1.100.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - run: |
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          Pop-Location
+      - name: Check native UI dependencies
+        run: |
+          $desktop = cargo tree --locked -e normal
+          if ($LASTEXITCODE -or !($desktop -match 'gpui v0\.3') -or ($desktop -match '(wry|webview2-com) v')) { throw 'Expected GPUI desktop dependencies' }
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Get the native. installer
+        id: setup-tool
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/native-setup.exe
+          key: native-setup-${{ env.NATIVE_SETUP_REV }}
+      - if: steps.setup-tool.outputs.cache-hit != 'true'
+        run: cargo install --git https://github.com/native-rs/sdk --rev $env:NATIVE_SETUP_REV native-setup --locked
+      - name: Package native. Preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
+          if (!$version) { throw 'No Cargo package version' }
+          $stage = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
+          Copy-Item target/release/Run.exe "$stage/Run.exe"
+          Copy-Item vendor/native-desktop/LICENSE "$stage/gpui-apache.txt"
+          $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
+          $manifest.version = $version
+          $file = "$env:RUNNER_TEMP/setup.json"
+          [IO.File]::WriteAllText($file, ($manifest | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
+          New-Item dist/packages -ItemType Directory -Force | Out-Null
+          $asset = "$pwd/dist/packages/Run-Preview-Setup-$version-x64.exe"
+          native-setup pack --manifest $file --payload $stage --out $asset | Out-Host
+          if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty installer' }
+      - name: Update the real 0.2.1 and launch from the installed shortcut
+        shell: pwsh
+        run: ./scripts/historical-upgrade.ps1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: run-upgrade-evidence
+          path: evidence/
+          if-no-files-found: warn

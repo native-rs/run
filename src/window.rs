@@ -1,8 +1,10 @@
 use super::*;
 use crate::desktop::{self, Desktop};
+use crate::layout;
 use crate::selection;
-use gpui::{Context, Div, Focusable, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
+use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
 use native_bridge::instance::SingleInstance;
+use native_ui::gpui_kit::{Button, Keys, TextField, dip, gpui_rgb, icon_in};
 use serde_json::{Value, json};
 use std::{
     ptr::{null, null_mut},
@@ -19,8 +21,6 @@ use windows_sys::{
     },
     w,
 };
-#[path = "layout.rs"]
-mod layout;
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let _guard = match SingleInstance::acquire(&ID[7..]) {
         Ok(g) => g,
@@ -46,7 +46,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         "native. / Run",
         (layout::WIDTH, layout::INITIAL_HEIGHT),
         (440., layout::INITIAL_HEIGHT),
-        false,
         "Поиск приложений и действий",
         Box::new(move |_target| {
             let (send, events) = mpsc::sync_channel::<Command>(32);
@@ -156,14 +155,7 @@ impl Desktop {
     }
 
     fn fit_count(&self, row_count: usize, cx: &mut Context<Self>) {
-        let t = self.theme.tokens.metrics;
-        let desired = layout::height(
-            row_count,
-            t.toolbar_height,
-            t.compact_height,
-            t.gap_sm,
-            t.roomy_row_height,
-        );
+        let desired = crate::suggestion::height(self.theme.tokens, row_count);
         let id = self.hwnd;
         // Don't resize during render, don't recreate the window or input, and
         // don't activate it when the catalog refreshes behind another window.
@@ -328,7 +320,9 @@ impl Desktop {
             if let Some(row) = self.choices().get(self.selected) {
                 (self.send)(row.3.clone())
             }
-        } else if a.get("cmd").is_some() {
+        } else if a.get("cmd").is_some() && self.choices().iter().any(|row| row.3 == a) {
+            // A catalogue update can arrive between pointer-down and pointer-up.
+            // Never send an action that went away, even from a stale row handler.
             (self.send)(a)
         }
     }
@@ -378,11 +372,18 @@ impl Desktop {
     ) -> impl IntoElement {
         let t = self.theme.tokens;
         let refresh_focused = self.refresh_focus.is_focused(w);
-        let search_focused = self.query.read(cx).focus_handle(cx).is_focused(w);
         let rows = self.choices();
-        let row_height = px(f32::from(t.metrics.roomy_row_height));
+        let row_height = dip(t.metrics.roomy_row_height);
         let padding = px(f32::from(t.metrics.gap_sm));
-        let mut pane = self.panel().p(padding);
+        let mut pane = div()
+            .id("scroll")
+            .track_scroll(&self.scroll)
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .bg(gpui_rgb(t.colors.paper))
+            .overflow_y_scroll()
+            .p(padding);
         if rows.is_empty() {
             let (title, help) = if self.search.trim().is_empty() {
                 (
@@ -407,14 +408,20 @@ impl Desktop {
         let has_results = !rows.is_empty();
         for (i, (icon, title, sub, cmd)) in rows.into_iter().enumerate() {
             pane = pane.child(
-                self.row(format!("choice-{i}"), i == self.selected, cmd, cx)
+                self.row(format!("choice:{cmd}"), i == self.selected, cmd, cx)
                     .h(row_height)
                     .py(px(0.))
-                    .child(self.theme.icon(icon))
+                    .child(icon_in(
+                        icon,
+                        if i == self.selected {
+                            t.colors.ink
+                        } else {
+                            t.colors.muted
+                        },
+                        cx,
+                    ))
                     .child(self.run_labels(title, sub))
-                    .when(i == self.selected, |s| {
-                        s.child(self.theme.kbd_chip("Enter"))
-                    }),
+                    .when(i == self.selected, |s| s.child(Keys::new("Enter"))),
             );
         }
         let keys = match (has_results, self.search.is_empty()) {
@@ -428,31 +435,53 @@ impl Desktop {
         };
         shell
             .child(
-                self.theme
-                    .toolbar()
-                    .flex_shrink_0()
+                div()
+                    .h(dip(t.metrics.toolbar_height))
+                    .w_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(dip(t.metrics.gap_sm))
+                    .px(dip(t.metrics.gap_md))
                     .child(
-                        self.filter()
-                            .h(px(f32::from(t.metrics.button_height)))
-                            .when(search_focused, |s| {
-                                // Keep border thickness unchanged, so the caret
-                                // and query don't shift when returning focus.
-                                s.border_color(native_ui::gpui_kit::gpui_rgb(t.colors.focus))
-                            }),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(TextField::new(&self.query).icon(Icon::Search)),
                     )
                     .child(
-                        self.button("refresh", "Обновить", false, json!({"cmd":"refresh"}), cx)
-                            .track_focus(&self.refresh_focus)
-                            .when(refresh_focused, |s| {
-                                s.border_color(native_ui::gpui_kit::gpui_rgb(t.colors.focus))
-                            }),
+                        Button::new("refresh", "Обновить")
+                            .focus(
+                                self.refresh_focus.clone(),
+                                refresh_focused && w.last_input_was_keyboard(),
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, _| (this.send)(json!({"cmd":"refresh"}))),
+                            ),
                     ),
             )
             .child(pane)
             .child(
-                self.theme
-                    .status_bar(self.data["status"].as_str().unwrap_or("").to_string(), keys)
-                    .flex_shrink_0(),
+                div()
+                    .h(dip(t.metrics.compact_height))
+                    .w_full()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_between()
+                    .gap(dip(t.metrics.gap_sm))
+                    .px(dip(t.metrics.gap_md))
+                    .border_t_1()
+                    .border_color(gpui_rgb(t.colors.rule))
+                    .text_size(dip(t.typography.caption_size))
+                    .text_color(gpui_rgb(t.colors.muted))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.data["status"].as_str().unwrap_or("").to_owned()),
+                    )
+                    .child(Keys::new(keys)),
             )
     }
     fn run_labels(
@@ -466,13 +495,18 @@ impl Desktop {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .gap(px(2.))
-            .child(div().truncate().line_height(px(16.)).child(title.into()))
+            .gap(dip(t.metrics.gap_xs / 2))
+            .child(
+                div()
+                    .truncate()
+                    .line_height(dip(t.typography.body_size + 3))
+                    .child(title.into()),
+            )
             .child(
                 div()
                     .text_size(px(f32::from(t.typography.secondary_size)))
                     .text_color(native_ui::gpui_kit::gpui_rgb(t.colors.muted))
-                    .line_height(px(14.))
+                    .line_height(dip(t.typography.secondary_size + 2))
                     .truncate()
                     .child(text.into()),
             )

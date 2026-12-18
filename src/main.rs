@@ -7,7 +7,11 @@ use serde::Deserialize;
 use std::io;
 
 #[cfg(any(windows, test))]
+mod layout;
+#[cfg(any(windows, test))]
 mod selection;
+#[cfg(any(windows, test))]
+mod suggestion;
 
 const ID: &str = "native.run";
 #[derive(Deserialize)]
@@ -49,7 +53,6 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     }
 }
 #[cfg(windows)]
-#[path = "../vendor/native-desktop/mod.rs"]
 mod desktop;
 #[cfg(windows)]
 mod window;

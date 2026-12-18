@@ -2747,16 +2747,17 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
- "unicode-segmentation",
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "native-ui"
-version = "0.1.0"
+version = "1.0.0"
+source = "git+https://github.com/native-rs/sdk?rev=ccadc6fbf1c8bf033fbdd33ab2f62f9b6eeed075#ccadc6fbf1c8bf033fbdd33ab2f62f9b6eeed075"
 dependencies = [
  "gpui",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -1,0 +1,32 @@
+name: "Run: measure deferred uninstall and safely reinstall from the identical candidate"
+on:
+  push:
+    branches: [qa/run-reinstall-after-cleanup-62]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: run-transaction-fixtures
+          run-id: 50285693665
+          github-token: ${{ github.token }}
+      - name: Validate source and execute the exact prior transactional installer
+        run: |
+          $uri='https://api.github.com/repos/native-rs/run/actions/runs/50285693665'
+          $r=Invoke-RestMethod $uri -Headers @{'User-Agent'='native-package-check'}
+          if ($r.head_sha -ne '3e84de3dbec32b48ef9874063d928d2258c9c4d0' -or (Get-FileHash dist/packages/Run-Preview-Setup-0.2.2-x64.exe).Hash -ne (Get-Content checks/transaction.sha256 -Raw).Trim()) { throw 'Unexpected QA input' }
+          ./scripts/qa-reinstall-cleanup.ps1
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: observed-uninstaller-cleanup
+          path: evidence/upgrade.json
+          if-no-files-found: warn

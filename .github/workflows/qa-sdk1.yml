@@ -1,0 +1,58 @@
+name: "Run SDK controls: geometry, appearance and command dispatch"
+on:
+  push:
+    branches: [qa/run-sdk1-controls-62]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'native-rs/run' && github.ref == 'refs/heads/qa/run-sdk1-controls-62'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require only scoped launcher UI and QA changes
+        run: |
+          $base='84009b1f007be0ec4bac7a4b50e54f0da37c2da7'
+          $allowed = '.github/workflows/qa-sdk1.yml','scripts/smoke-sdk1.ps1'
+          if ((git rev-parse HEAD^) -cne $base -or ((git diff --name-only $base HEAD) -join '|') -cne ($allowed -join '|')) {
+            throw 'Unexpected baseline or changed paths'
+          }
+          $blobs=@{'Cargo.lock'='777469274ea5364f59b9ee2a8f5cdcdca8f77b80';'Cargo.toml'='57ccd1067e34dbe10dfcd2e436157c5b9d4368e7';'src/desktop.rs'='abcad3ba80b890a470b623d6c7af4d37bde437c0';'src/main.rs'='a4b0e5d6829c293ebcab608de6a0ab0c88146546';'src/suggestion.rs'='11c13075c0648cf1c5cd348d456551d84d6adac4';'src/window.rs'='922f043a376fa8da3e751dec18a4b18ca57575c6'}
+          foreach ($item in $blobs.GetEnumerator()) {
+            if ((git rev-parse "HEAD:$($item.Key)") -cne $item.Value) { throw "Unexpected source: $($item.Key)" }
+          }
+      - name: Build exact candidate and run Rust tests
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo +1.100.1 test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.100.1 build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: run-sdk1-tested-executable
+          path: target/release/Run.exe
+          if-no-files-found: error
+      - name: Check actual Run focus, pointer, appearance, rows, and opt-outs
+        shell: pwsh
+        run: |
+          & pwsh -NoLogo -NoProfile -STA -File ./scripts/smoke-sdk1.ps1 -Exe target/release/Run.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content evidence/proof.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: run-sdk1-desktop-proof
+          path: evidence/
+          if-no-files-found: warn

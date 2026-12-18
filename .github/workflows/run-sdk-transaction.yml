@@ -1,0 +1,103 @@
+name: "Run: upgrade and locked-file rollback for the shared transactional SDK"
+on:
+  push:
+    branches: [qa/run-sdk-transaction-62]
+permissions:
+  contents: read
+  actions: read
+env:
+  SHARED_SDK: 0fbc210dae44325199e01b3c41b51b2000d870b7
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          ref: c1c52f835f3142712bc50f9760e7699503231125
+      - name: Build exact common transactional installer
+        run: |
+          cargo install --root "$env:RUNNER_TEMP/sdk-repack" --git https://github.com/native-rs/sdk --rev $env:SHARED_SDK native-setup --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Require actual artifact of the standard Windows PR build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $uri = 'https://api.github.com/repos/native-rs/run/actions/runs/50284403726'
+          $headers = @{ Authorization="Bearer $env:GH_TOKEN"; Accept='application/vnd.github+json'; 'User-Agent'='native-run-pipeline-check' }
+          for ($i=0; $i -lt 100; $i++) {
+            $r=Invoke-RestMethod $uri -Headers $headers
+            if ($r.head_sha -ne 'c1c52f835f3142712bc50f9760e7699503231125' -or $r.event -ne 'pull_request') { throw 'Incorrect source build' }
+            $assets=Invoke-RestMethod "$uri/artifacts" -Headers $headers
+            if (@($assets.artifacts | Where-Object { $_.name -eq 'preview-setup' -and !$_.expired }).Count -eq 1) { return }
+            if ($r.status -eq 'completed') { throw 'Expected native Preview package was not built by the exact source run' }
+            Start-Sleep -Seconds 10
+          }
+          throw 'Current exact PR build did not produce its package in time'
+      - uses: actions/download-artifact@v6
+        with:
+          name: preview-setup
+          path: standard
+          run-id: 50284403726
+          github-token: ${{ github.token }}
+      - name: Package the exact same Run.exe using the shared SDK
+        run: |
+          $ErrorActionPreference='Stop'
+          $oldPack = (Resolve-Path standard/Run-Preview-Setup-0.2.2-x64.exe).Path
+          $dir=Join-Path $env:LOCALAPPDATA 'Programs\native\Run Preview'
+          if (Test-Path $dir) { throw 'Not an empty runner profile' }
+          $p=Start-Process $oldPack -ArgumentList '/silent' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Candidate extraction failed' }
+          $stage=New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
+          Copy-Item "$dir/Run.exe" "$stage/Run.exe"
+          Copy-Item "$dir/gpui-apache.txt" "$stage/gpui-apache.txt"
+          if ((Get-FileHash "$stage/gpui-apache.txt").Hash -ne (Get-FileHash vendor/native-desktop/LICENSE).Hash) { throw 'Wrong notice' }
+          $manifest=Get-Content setup.json -Raw | ConvertFrom-Json
+          $manifest.version='0.2.2'
+          $file="$env:RUNNER_TEMP/setup.json"
+          [IO.File]::WriteAllText($file,($manifest | ConvertTo-Json),(New-Object Text.UTF8Encoding $false))
+          New-Item dist/packages,target/release,checks -ItemType Directory -Force | Out-Null
+          Copy-Item "$stage/Run.exe" target/release/Run.exe
+          $asset="$pwd/dist/packages/Run-Preview-Setup-0.2.2-x64.exe"
+          & "$env:RUNNER_TEMP/sdk-repack/bin/native-setup.exe" pack --manifest $file --payload $stage --out $asset
+          if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty setup' }
+          (Get-FileHash $asset).Hash | Tee-Object checks/transaction.sha256
+          (Get-FileHash $oldPack).Hash | Tee-Object checks/standard.sha256
+      - uses: actions/upload-artifact@v5
+        with:
+          name: run-transaction-fixtures
+          path: |
+            dist/packages/*.exe
+            target/release/Run.exe
+            standard/*.exe
+            checks/*.sha256
+          retention-days: 7
+
+  replay:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [current-locked, transactional-normal, transactional-locked]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: run-transaction-fixtures
+      - if: matrix.lane == 'transactional-normal'
+        run: ./scripts/qa-sdk-historical.ps1
+      - if: matrix.lane == 'transactional-locked'
+        run: ./scripts/qa-sdk-locked.ps1 -NewSetup 'dist/packages/Run-Preview-Setup-0.2.2-x64.exe' -ExpectedSha (Get-Content checks/transaction.sha256 -Raw).Trim()
+      - if: matrix.lane == 'current-locked'
+        run: ./scripts/qa-sdk-locked.ps1 -NewSetup 'standard/Run-Preview-Setup-0.2.2-x64.exe' -ExpectedSha (Get-Content checks/standard.sha256 -Raw).Trim()
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: run-proof-${{ matrix.lane }}
+          path: evidence/*.json
+          if-no-files-found: warn

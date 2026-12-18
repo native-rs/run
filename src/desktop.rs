@@ -2,9 +2,37 @@
 //! controls, typography and row states come from one native-ui SDK.
 use gpui::{prelude::*, *};
 use native_ui::gpui_kit::{InputEvent, InputState, NativeTheme, dip, gpui_rgb, init, painted};
-use native_ui::{Material, Profile, ThemeMode};
+use native_ui::{ColorScheme, Material, Profile, ThemeMode};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
+
+/// Keep the OS caption and its system menu, keyboard controls and hit testing.
+/// GPUI follows the Windows colour setting itself; Run also has an app-specific
+/// setting. Reconcile only the owned HWND, after GPUI's theme event returns.
+/// Do not force RGB values: DWM retains control of accessibility and contrast.
+fn sync_native_caption(w: &Window) {
+    w.on_next_frame(|w, cx| {
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute,
+        };
+        let Ok(handle) = HasWindowHandle::window_handle(w) else {
+            return;
+        };
+        let RawWindowHandle::Win32(win) = handle.as_raw() else {
+            return;
+        };
+        let dark: i32 = (NativeTheme::get(cx).scheme == ColorScheme::Dark).into();
+        // Unsupported versions keep the system frame. No redraw loop or activation.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                win.hwnd.get() as _,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&dark as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
+        }
+    });
+}
 
 pub type SendAction = Box<dyn Fn(Value)>;
 pub type Start = Box<dyn FnOnce(usize) -> (SendAction, async_channel::Receiver<Value>)>;
@@ -56,6 +84,7 @@ impl Desktop {
             cx.observe_window_appearance(w, |this, w, cx| {
                 NativeTheme::system_changed(w.appearance(), cx);
                 this.theme = NativeTheme::get(cx);
+                sync_native_caption(w);
                 cx.notify();
             }),
         ];
@@ -79,6 +108,7 @@ impl Desktop {
                                 cx,
                             );
                             this.theme = NativeTheme::get(cx);
+                            sync_native_caption(w);
                         }
                         cx.notify();
                     })

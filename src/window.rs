@@ -383,7 +383,7 @@ impl Desktop {
             .min_w_0()
             .bg(gpui_rgb(t.colors.paper))
             .overflow_y_scroll()
-            .p(padding);
+            .px(padding);
         if rows.is_empty() {
             let (title, help) = if self.search.trim().is_empty() {
                 (
@@ -460,7 +460,17 @@ impl Desktop {
                             ),
                     ),
             )
-            .child(pane)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .py(padding)
+                    .bg(gpui_rgb(t.colors.paper))
+                    .child(pane),
+            )
             .child(
                 div()
                     .h(dip(t.metrics.compact_height))

@@ -130,6 +130,9 @@ impl Desktop {
             .px(dip(t.metrics.gap_md))
             .rounded(dip(t.metrics.control_radius))
             .cursor_pointer()
+            // Never let the window root take focus while pressing a suggestion.
+            // This includes the second press, which intentionally has no action.
+            .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
             .hover(move |s| s.bg(gpui_rgb(hover.fill.over(t.colors.paper))))
             .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
                 // The second click of a double click must not send the command again.

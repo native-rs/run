@@ -60,7 +60,7 @@ jobs:
           New-Item dist/packages,target/release,checks -ItemType Directory -Force | Out-Null
           Copy-Item "$stage/Run.exe" target/release/Run.exe
           $asset="$pwd/dist/packages/Run-Preview-Setup-0.2.2-x64.exe"
-          & "$env:RUNNER_TEMP/sdk-repack/bin/native-setup.exe" pack --manifest $file --payload $stage --out $asset
+          & "$env:RUNNER_TEMP/sdk-repack/bin/native-setup.exe" pack --manifest $file --payload $stage --out $asset | Out-Host
           if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty setup' }
           (Get-FileHash $asset).Hash | Tee-Object checks/transaction.sha256
           (Get-FileHash $oldPack).Hash | Tee-Object checks/standard.sha256

@@ -1,5 +1,6 @@
 use super::*;
 use crate::desktop::{self, Desktop};
+use crate::selection;
 use gpui::{Context, Div, Focusable, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
 use native_bridge::instance::SingleInstance;
 use serde_json::{Value, json};
@@ -151,9 +152,13 @@ fn flow_label(c: &Catalog) -> Option<String> {
 use native_ui::Icon;
 impl Desktop {
     fn fit_results(&self, cx: &mut Context<Self>) {
+        self.fit_count(self.choices().len(), cx);
+    }
+
+    fn fit_count(&self, row_count: usize, cx: &mut Context<Self>) {
         let t = self.theme.tokens.metrics;
         let desired = layout::height(
-            self.choices().len(),
+            row_count,
             t.toolbar_height,
             t.compact_height,
             t.gap_sm,
@@ -212,16 +217,32 @@ impl Desktop {
     }
 
     pub(crate) fn receive(&mut self, update: Value, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(f) = update.get("flowOnly") {
-            self.data["flow"] = f.clone();
-            if !self.search.trim().is_empty() {
-                self.fit_results(cx);
+        let flow = update.get("flowOnly");
+        // Without a query, progress only changes a row subtitle: neither
+        // membership nor order can change.
+        if self.search.trim().is_empty() {
+            if let Some(f) = flow {
+                self.data["flow"] = f.clone();
+                return;
             }
-            return;
         }
-        self.theme_name = update["core"]["theme"].as_str().unwrap_or("system").into();
-        self.data = update;
-        self.fit_results(cx);
+        // The serialized command includes its component/arguments (pause is
+        // not resume). Labels, positions and live progress are not identity.
+        let previous = self.choices().get(self.selected).map(|row| row.3.clone());
+        if let Some(f) = flow {
+            self.data["flow"] = f.clone();
+        } else {
+            self.theme_name = update["core"]["theme"].as_str().unwrap_or("system").into();
+            self.data = update;
+        }
+        let rows = self.choices();
+        let selected =
+            selection::reconcile(self.selected, previous.as_ref(), rows.iter().map(|r| &r.3));
+        if selected != self.selected && selected < rows.len() {
+            self.scroll.scroll_to_item(selected);
+        }
+        self.selected = selected;
+        self.fit_count(rows.len(), cx);
     }
     fn choices(&self) -> Vec<(Icon, String, String, Value)> {
         let mut rows = Vec::new();
@@ -330,8 +351,15 @@ impl Desktop {
                 (self.send)(json!({"cmd":"refresh"}));
                 cx.stop_propagation();
             }
-            "up" if !refresh_focused => self.select(self.choices().len(), -1),
-            "down" if !refresh_focused => self.select(self.choices().len(), 1),
+            "up" | "down" if !refresh_focused => {
+                let len = self.choices().len();
+                let next =
+                    selection::navigate(self.selected, len, e.keystroke.key.as_str() == "down");
+                if next < len {
+                    self.selected = next;
+                    self.scroll.scroll_to_item(next);
+                }
+            }
             "escape" if e.is_held => {}
             "escape" if self.search.is_empty() => w.remove_window(),
             "escape" => {
@@ -352,7 +380,6 @@ impl Desktop {
         let refresh_focused = self.refresh_focus.is_focused(w);
         let search_focused = self.query.read(cx).focus_handle(cx).is_focused(w);
         let rows = self.choices();
-        self.selected = self.selected.min(rows.len().saturating_sub(1));
         let row_height = px(f32::from(t.metrics.roomy_row_height));
         let padding = px(f32::from(t.metrics.gap_sm));
         let mut pane = self.panel().p(padding);
@@ -391,6 +418,9 @@ impl Desktop {
             );
         }
         let keys = match (has_results, self.search.is_empty()) {
+            (true, _) if self.selected == selection::NONE => {
+                "Список изменился · ↑ ↓ Выберите действие"
+            }
             (true, true) => "↑ ↓ Выбор   Enter Открыть   Esc Закрыть",
             (true, false) => "↑ ↓ Выбор   Enter Открыть   Esc Очистить",
             (false, true) => "F5 Обновить   Esc Закрыть",

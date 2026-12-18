@@ -6,6 +6,9 @@ use native_contracts::{
 use serde::Deserialize;
 use std::io;
 
+#[cfg(any(windows, test))]
+mod selection;
+
 const ID: &str = "native.run";
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]

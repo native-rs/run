@@ -1,0 +1,58 @@
+name: Test Run selection across catalogue updates
+on:
+  push:
+    branches: [qa/run-selection-stability-62]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'native-rs/run' && github.ref == 'refs/heads/qa/run-selection-stability-62'
+    runs-on: windows-2025
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Require only scoped launcher UI and QA changes
+        run: |
+          $base='e9e9b7f1a8f967943e238f7f2ac5e5999025797c'
+          $allowed = '.github/workflows/qa-selection.yml','scripts/smoke-selection.ps1','src/main.rs','src/selection.rs','src/window.rs'
+          if ((git rev-parse HEAD^) -cne $base -or ((git diff --name-only $base HEAD) -join '|') -cne ($allowed -join '|')) {
+            throw 'Unexpected baseline or changed paths'
+          }
+          $blobs=@{'src/main.rs'='9ad7382b9b85ab872e93f2183c835f6aeb5a2cc3';'src/selection.rs'='1cb3f16d85fe95c972dd58d1704712c26c563b33';'src/window.rs'='51adcd5448c1f50313eb9aba9554d141d53f9b63'}
+          foreach ($item in $blobs.GetEnumerator()) {
+            if ((git rev-parse "HEAD:$($item.Key)") -cne $item.Value) { throw "Unexpected source: $($item.Key)" }
+          }
+      - name: Build exact candidate and run Rust tests
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          Push-Location assets
+          & $rc.FullName /nologo /fo mark.res mark.rc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+          cargo +1.100.1 test --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo +1.100.1 build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: run-selection-tested-executable
+          path: target/release/Run.exe
+          if-no-files-found: error
+      - name: Drive the actual Run keyboard and opt-outs in disposable Windows
+        shell: pwsh
+        run: |
+          & pwsh -NoLogo -NoProfile -STA -File ./scripts/smoke-selection.ps1 -Exe target/release/Run.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Content evidence/proof.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: run-selection-desktop-proof
+          path: evidence/
+          if-no-files-found: warn

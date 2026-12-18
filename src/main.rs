@@ -55,12 +55,16 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod registration;
+#[cfg(windows)]
 mod window;
 fn main() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|s| s == "--native-register")
-    {
+    let mode = std::env::args_os().nth(1);
+    #[cfg(windows)]
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--native-unregister")) {
+        std::process::exit(i32::from(registration::unregister_self().is_err()));
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--native-register")) {
         std::process::exit(i32::from(
             native_contracts::runtime::register_self(ID).is_err(),
         ));

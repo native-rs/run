@@ -1,6 +1,6 @@
 [package]
 name = "native-run"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 publish = false
 
@@ -20,7 +20,7 @@ gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 async-channel = "2"
 raw-window-handle = "0.6"
-windows-sys = {version="0.61",features=["Win32_Foundation","Win32_System_LibraryLoader","Win32_Graphics_Gdi","Win32_Graphics_Dwm","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell"]}
+windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_Foundation","Win32_System_LibraryLoader","Win32_Graphics_Gdi","Win32_Graphics_Dwm","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell"]}
 
 [dev-dependencies]
 native-ui = {git="https://github.com/native-rs/sdk",rev="ccadc6fbf1c8bf033fbdd33ab2f62f9b6eeed075"}

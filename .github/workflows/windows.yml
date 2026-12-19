@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: e35bcb816ac96abe8dcdbe488a73974c11974236
+  NATIVE_SETUP_REV: e728103bcdf574950cf7e917f88928196663025c
 jobs:
   desktop:
     runs-on: windows-latest
@@ -137,7 +137,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [historical, locked]
+        lane: [historical, locked, oldest-clean, oldest-locked, oldest-modified]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -154,6 +154,8 @@ jobs:
         run: ./scripts/qa-upgrade.ps1
       - if: matrix.lane == 'locked'
         run: ./scripts/qa-upgrade-locked.ps1
+      - if: startsWith(matrix.lane, 'oldest-')
+        run: ./scripts/qa-oldest.ps1 -Mode '${{ matrix.lane }}'
       - uses: actions/upload-artifact@v5
         if: always()
         with:
@@ -198,6 +200,9 @@ jobs:
           hash=$(sha256sum "publish/$asset" | cut -d' ' -f1)
           jq -e --arg h "$hash" --arg s "$GITHUB_SHA" '.ref == $s and (.newSetup | ascii_downcase) == $h and (.failure | not) and (.checks | length > 0) and all(.checks[]; .passed)' proof/upgrade.json
           jq -e --arg h "$hash" --arg s "$GITHUB_SHA" '.ref == $s and (.newSetup | ascii_downcase) == $h and .failureWasAtomic and (.changed | length == 0)' proof/lock.json
+          for lane in oldest-clean oldest-locked oldest-modified; do
+            jq -e --arg h "$hash" --arg s "$GITHUB_SHA" --arg lane "$lane" '.ref == $s and .lane == $lane and (.candidateSha | ascii_downcase) == $h and .passed' "proof/$lane.json"
+          done
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           python3 -c 'import sys; assert tuple(map(int, sys.argv[1].split("."))) >= (0, 2, 2)' "$version"
           cd publish

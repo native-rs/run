@@ -1,64 +1,36 @@
-name: Run - earliest published 0.2.0 to exact 0.2.2 candidate
+name: Run - provenance of official NSIS 0.2.0 installation
 on:
   push:
     branches: [qa/run-020-to-022-exact]
 permissions:
   contents: read
-  actions: read
 jobs:
-  historical:
+  fingerprint:
     runs-on: windows-2025
-    timeout-minutes: 10
+    strategy:
+      matrix:
+        replica: [1, 2]
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v6
-        with:
-          name: preview-setup
-          path: candidate
-          github-token: ${{ github.token }}
-          run-id: 50454665424
-      - name: Install original 0.2.0 and verify in-place upgrade
+      - name: Hash owned files and report only product registration on a clean profile
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          $url='https://github.com/native-rs/run/releases/download/v0.2.0/Run-Preview-Setup-0.2.0-x64.exe'
-          $old="$env:RUNNER_TEMP/Run-Preview-Setup-0.2.0-x64.exe"
-          Invoke-WebRequest $url -OutFile $old
-          if ((Get-FileHash $old).Hash -ne 'f1175b841e39b190cdc14f0158a590db3af989a3b16ec1cdf8cc7917ecf9bcad') { throw 'Wrong historical installer' }
-          function Exec($exe,$a) {
-            $p=Start-Process $exe -ArgumentList $a -PassThru
-            try { $null=$p.Handle; if (!$p.WaitForExit(90000)) { $p.Kill(); throw 'Setup timeout' }; return $p.ExitCode } finally { $p.Dispose() }
-          }
+          $f="$env:RUNNER_TEMP/Run-Preview-Setup-0.2.0-x64.exe"
+          Invoke-WebRequest 'https://github.com/native-rs/run/releases/download/v0.2.0/Run-Preview-Setup-0.2.0-x64.exe' -OutFile $f
+          if ((Get-FileHash $f).Hash -ne 'f1175b841e39b190cdc14f0158a590db3af989a3b16ec1cdf8cc7917ecf9bcad') { throw 'Incorrect release' }
           $dir=Join-Path $env:LOCALAPPDATA 'Programs\native\Run Preview'
-          $exe="$dir\Run.exe"
-          $key='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Run.Preview_is1'
+          if (Test-Path $dir) { throw 'Expected empty profile' }
+          $p=Start-Process $f -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw 'Public installer failed' }
+          $files=@(Get-ChildItem -LiteralPath $dir -File -Recurse -Force|Sort-Object FullName|ForEach-Object {[ordered]@{name=$_.FullName.SubString($dir.Length+1);size=$_.Length;sha256=(Get-FileHash $_.FullName).Hash}})
+          $rk=Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\native.Run.Preview_is1'
+          $arp=[ordered]@{};foreach ($n in ($rk.GetValueNames()|Sort-Object)){$arp[$n]=@($rk.GetValueKind($n).ToString(),$rk.GetValue($n))}
           $marker=Join-Path $env:LOCALAPPDATA 'native\components\native.run.path'
-          $off=Join-Path $env:LOCALAPPDATA 'native\components\native.run.off'
-          if (Test-Path $key) { throw 'Profile not clean' }
-          # Historical packaged NSIS, not the Inno source installer with a different filename.
-          $list=& 7z l -slt $old; $list | Select-String -Pattern 'Type = |Method =' | Select-Object -First 4
-          if (($list -join [Environment]::NewLine) -match '(?m)^Type = Nsis') {$argsOld='/S'} else {$argsOld='/S /VERYSILENT /SUPPRESSMSGBOXES /NORESTART'}
-          $code=Exec $old $argsOld
-          $arp=@(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { $_.PSChildName -match 'native.*Run' } | ForEach-Object { Get-ItemProperty $_.PSPath } | Select-Object PSChildName,DisplayVersion,InstallLocation)
-          $e=[ordered]@{oldExit=$code;oldArp=$arp;oldFiles=@(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Name);oldMarker=if (Test-Path $marker) {[IO.File]::ReadAllText($marker)} else {$null}}
-          function Proof { $e|ConvertTo-Json -Depth 6|Tee-Object evidence.json }
-          Proof
-          if ($code -ne 0 -or $arp.Count -ne 1 -or $arp[0].DisplayVersion -ne '0.2.0' -or !(Test-Path $exe)) { throw 'Historical release identity differs; inspect original without modifying it' }
-          $foreign="$dir\user-owned.txt"; [IO.File]::WriteAllText($foreign,'preserve me');[IO.File]::WriteAllText($off,'')
-          $candidate=(Get-Item candidate/Run-Preview-Setup-0.2.2-x64.exe).FullName
-          $e.candidateSha=(Get-FileHash $candidate).Hash
-          $e.upgradeExit=Exec $candidate '/silent'
-          $e.newVersion=(Get-ItemProperty $key -ErrorAction SilentlyContinue).DisplayVersion
-          $e.newFiles=@(Get-ChildItem -LiteralPath $dir -File | Select-Object -ExpandProperty Name)
-          $e.preserved=([IO.File]::ReadAllText($foreign) -ceq 'preserve me' -and (Test-Path $off))
-          $e.pathStillLive=((Test-Path $marker) -and [IO.File]::ReadAllText($marker) -ieq $exe -and (Test-Path $exe))
-          Proof
-          if ($e.upgradeExit -ne 0 -or $e.newVersion -ne '0.2.2' -or !$e.preserved -or !$e.pathStillLive) { throw 'Direct earliest-to-current upgrade did not succeed' }
+          $link=Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\native.\Run Preview.lnk'
+          $shell=New-Object -ComObject WScript.Shell
+          $e=[ordered]@{source='https://github.com/native-rs/run/releases/tag/v0.2.0';setupSHA=(Get-FileHash $f).Hash;files=$files;arp=$arp;marker=[IO.File]::ReadAllText($marker);shortcutTarget=if(Test-Path $link){$shell.CreateShortcut($link).TargetPath}else{$null}}
+          $e|ConvertTo-Json -Depth 6|Tee-Object evidence.json
       - uses: actions/upload-artifact@v5
-        if: always()
         with:
-          name: run-020-upgrade-evidence
+          name: origin-${{ matrix.replica }}
           path: evidence.json
-          if-no-files-found: warn

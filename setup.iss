@@ -1,7 +1,7 @@
 [Setup]
 AppId=native.Run
 AppName=Run
-AppVersion=0.2.2
+AppVersion=0.2.3
 AppPublisher=native.
 DefaultDirName={localappdata}\Programs\native\Run
 DefaultGroupName=native.
@@ -14,7 +14,7 @@ WizardStyle=modern
 SetupIconFile=assets\mark.ico
 UninstallDisplayIcon={app}\Run.exe
 OutputDir=dist
-OutputBaseFilename=Run-Setup-0.2.2-x64
+OutputBaseFilename=Run-Setup-0.2.3-x64
 Compression=lzma2
 [Languages]
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"

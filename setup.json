@@ -7,5 +7,6 @@
   "dir": "native\\Run Preview",
   "arp": "native.Run.Preview_is1",
   "display": "Run Preview",
-  "register": ["--native-register"]
+  "register": ["--native-register"],
+  "unregister": ["--native-unregister"]
 }

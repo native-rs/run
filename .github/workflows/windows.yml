@@ -4,10 +4,15 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a regular GitHub release after Windows verification
+        type: boolean
+        default: false
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 2854a4a754d070db15866ab7317e60e39a7a9147
+  NATIVE_SETUP_REV: e728103bcdf574950cf7e917f88928196663025c
 jobs:
   desktop:
     runs-on: windows-latest
@@ -72,10 +77,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/native-setup.exe
-          key: native-setup-${{ env.NATIVE_SETUP_REV }}
+          key: native-setup-${{ runner.os }}-${{ runner.arch }}-${{ env.NATIVE_SETUP_REV }}
       - if: steps.setup-tool.outputs.cache-hit != 'true'
         run: cargo install --git https://github.com/native-rs/sdk --rev $env:NATIVE_SETUP_REV native-setup --locked
-      - name: Package native. Preview
+      - name: Package native. Run
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -92,7 +97,7 @@ jobs:
           $asset = "$pwd/dist/packages/Run-Preview-Setup-$version-x64.exe"
           native-setup pack --manifest $file --payload $stage --out $asset | Out-Host
           if ($LASTEXITCODE -or !(Get-Item $asset).Length) { throw 'Empty installer' }
-      - name: Install, update and remove Run Preview
+      - name: Install, update and remove the public Run setup
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -119,14 +124,53 @@ jobs:
           path: dist/packages/Run-Preview-Setup-*-x64.exe
           if-no-files-found: error
 
-  preview:
+      - uses: actions/upload-artifact@v5
+        with:
+          name: expected-run-payload
+          path: target/release/Run.exe
+          if-no-files-found: error
+
+  upgrade:
     needs: desktop
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [historical, locked, oldest-clean, oldest-locked, oldest-modified]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v6
+        with:
+          name: preview-setup
+          path: dist/packages
+      - uses: actions/download-artifact@v6
+        with:
+          name: expected-run-payload
+          path: target/release
+      - if: matrix.lane == 'historical'
+        run: ./scripts/qa-upgrade.ps1
+      - if: matrix.lane == 'locked'
+        run: ./scripts/qa-upgrade-locked.ps1
+      - if: startsWith(matrix.lane, 'oldest-')
+        run: ./scripts/qa-oldest.ps1 -Mode '${{ matrix.lane }}'
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: run-proof-${{ matrix.lane }}
+          path: evidence/*.json
+          if-no-files-found: error
+
+  stable:
+    needs: [desktop, upgrade]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish
     runs-on: ubuntu-latest
     permissions:
       contents: write
     concurrency:
-      group: preview-publish
+      group: stable-publish
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v6
@@ -136,7 +180,12 @@ jobs:
         with:
           name: preview-setup
           path: publish
-      - name: Publish verified Windows Preview
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: run-proof-*
+          path: proof
+          merge-multiple: true
+      - name: Release only the installer that passed both Windows checks
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -145,20 +194,26 @@ jobs:
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           tag="v$version"
-          cd publish
+          notes="$PWD/docs/releases/$tag.md"
+          test -s "$notes"
           asset="Run-Preview-Setup-${version}-x64.exe"
-          test -s "$asset"
+          hash=$(sha256sum "publish/$asset" | cut -d' ' -f1)
+          jq -e --arg h "$hash" --arg s "$GITHUB_SHA" '.ref == $s and (.newSetup | ascii_downcase) == $h and (.failure | not) and (.checks | length > 0) and all(.checks[]; .passed)' proof/upgrade.json
+          jq -e --arg h "$hash" --arg s "$GITHUB_SHA" '.ref == $s and (.newSetup | ascii_downcase) == $h and .failureWasAtomic and (.changed | length == 0)' proof/lock.json
+          for lane in oldest-clean oldest-locked oldest-modified; do
+            jq -e --arg h "$hash" --arg s "$GITHUB_SHA" --arg lane "$lane" '.ref == $s and .lane == $lane and (.candidateSha | ascii_downcase) == $h and .passed' "proof/$lane.json"
+          done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          python3 -c 'import sys; assert tuple(map(int, sys.argv[1].split("."))) >= (0, 2, 2)' "$version"
+          cd publish
           sha256sum "$asset" > "$asset.sha256"
           sha256sum -c "$asset.sha256"
           if gh release view "$tag" --json isDraft,isPrerelease,assets > "$RUNNER_TEMP/existing.json"; then
-            jq -e --arg file "$asset" '.isPrerelease and (.isDraft | not) and (.assets | map(.name) | index($file) != null and index($file + ".sha256") != null)' "$RUNNER_TEMP/existing.json"
-            echo "Version already published. Existing assets kept."
+            jq -e --arg f "$asset" --arg h "sha256:$hash" '(.isDraft | not) and (.isPrerelease | not) and any(.assets[]; .name == $f and .digest == $h) and any(.assets[]; .name == ($f + ".sha256"))' "$RUNNER_TEMP/existing.json"
+            echo 'Verified release already exists; old assets remain untouched.'
             exit 0
           fi
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
           fi
-          gh release create "$tag" "$asset" "$asset.sha256" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "Run $version Preview" --notes "Windows 11 x64. Установщик $asset и контрольная сумма SHA-256."
-          gh release view "$tag" --json url,assets,isPrerelease
+          gh release create "$tag" "$asset" "$asset.sha256" --target "$GITHUB_SHA" --latest --title "Run $version" --notes-file "$notes"

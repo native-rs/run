@@ -6,6 +6,13 @@ use native_contracts::{
 use serde::Deserialize;
 use std::io;
 
+#[cfg(any(windows, test))]
+mod layout;
+#[cfg(any(windows, test))]
+mod selection;
+#[cfg(any(windows, test))]
+mod suggestion;
+
 const ID: &str = "native.run";
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
@@ -46,15 +53,18 @@ fn perform(c: &Catalog, cmd: Command) -> io::Result<&'static str> {
     }
 }
 #[cfg(windows)]
-#[path = "../vendor/native-desktop/mod.rs"]
 mod desktop;
+#[cfg(windows)]
+mod registration;
 #[cfg(windows)]
 mod window;
 fn main() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|s| s == "--native-register")
-    {
+    let mode = std::env::args_os().nth(1);
+    #[cfg(windows)]
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--native-unregister")) {
+        std::process::exit(i32::from(registration::unregister_self().is_err()));
+    }
+    if mode.as_deref() == Some(std::ffi::OsStr::new("--native-register")) {
         std::process::exit(i32::from(
             native_contracts::runtime::register_self(ID).is_err(),
         ));

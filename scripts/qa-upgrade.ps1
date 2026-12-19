@@ -1,3 +1,4 @@
+param([ValidateSet('0.2.1','0.2.2')][string]$Previous = '0.2.1')
 # Fresh, disposable CI profile only. No desktop reconfiguration, no external apps.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires GitHub Windows runner' }
@@ -12,13 +13,28 @@ $link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\native.\Ru
 $otherDir = Join-Path $env:LOCALAPPDATA 'Programs\native\Run'
 $built = (Resolve-Path 'target/release/Run.exe').Path
 $target = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
-if ([version]$target -le [version]'0.2.1') { throw 'Upgrade gate requires a newer release than historical v0.2.1' }
+if ([version]$target -le [version]$Previous) { throw "Upgrade gate requires a newer release than v$Previous" }
 $new = (Resolve-Path "dist/packages/Run-Preview-Setup-$target-x64.exe").Path
-$old = Join-Path $env:RUNNER_TEMP 'Run-Preview-Setup-0.2.1-x64.exe'
+$releases = @{
+  '0.2.1' = @{
+    File = 'Run-Preview-Setup-0.2.1-x64.exe'
+    Length = 17113142
+    Sha = '5ec47343a6de262a6fa92d21bd74bac061063fe49ac1d8e8d981366d6eaded81'
+    Proof = 'upgrade'
+  }
+  '0.2.2' = @{
+    File = 'Run-Preview-Setup-0.2.2-x64.exe'
+    Length = 5684399
+    Sha = '6412a5b3210c00f9046cfc91754559aa6a344f5c9182357fa7a588e05611d038'
+    Proof = 'previous'
+  }
+}
+$historical = $releases[$Previous]
+$old = Join-Path $env:RUNNER_TEMP $historical.File
 New-Item evidence -ItemType Directory -Force | Out-Null
 $checks = [Collections.Generic.List[object]]::new()
-$evidence = [ordered]@{ ref = $env:GITHUB_SHA; os = (Get-CimInstance Win32_OperatingSystem).Caption; checks = $checks }
-function Save { $evidence | ConvertTo-Json -Depth 6 | Set-Content evidence/upgrade.json -Encoding utf8 }
+$evidence = [ordered]@{ ref = $env:GITHUB_SHA; previous = $Previous; os = (Get-CimInstance Win32_OperatingSystem).Caption; checks = $checks }
+function Save { $evidence | ConvertTo-Json -Depth 6 | Set-Content "evidence/$($historical.Proof).json" -Encoding utf8 }
 function Check([string]$name,[bool]$ok) {
   $checks.Add(@{name = $name; passed = $ok}); Save
   if (!$ok) { throw $name }; Write-Host "PASS: $name"
@@ -64,11 +80,11 @@ function Launch([string]$version) {
 }
 try {
   Check 'fresh unfurnished profile' (!(Test-Path $dir) -and !(Test-Path $key) -and !(Test-Path $otherKey) -and !(Test-Path $marker) -and !(Test-Path $off) -and !(Test-Path $link))
-  Invoke-WebRequest 'https://github.com/native-rs/run/releases/download/v0.2.1/Run-Preview-Setup-0.2.1-x64.exe' -OutFile $old
+  Invoke-WebRequest "https://github.com/native-rs/run/releases/download/v${Previous}/$($historical.File)" -OutFile $old
   $evidence.oldSetup = (Get-FileHash $old -Algorithm SHA256).Hash
   $evidence.newSetup = (Get-FileHash $new -Algorithm SHA256).Hash
-  Check 'historical release matches pinned length and SHA-256' ((Get-Item $old).Length -eq 17113142 -and $evidence.oldSetup -eq '5ec47343a6de262a6fa92d21bd74bac061063fe49ac1d8e8d981366d6eaded81')
-  Install $old; Installed '0.2.1'; Launch '0.2.1'
+  Check 'historical release matches pinned length and SHA-256' ((Get-Item $old).Length -eq $historical.Length -and $evidence.oldSetup -eq $historical.Sha)
+  Install $old; Installed $Previous; Launch $Previous
   $evidence.oldExe = (Get-FileHash $exe).Hash
   $foreign = Join-Path $dir 'user-owned.txt'
   [IO.File]::WriteAllText($foreign,'preserve me')

@@ -2736,7 +2736,7 @@ dependencies = [
 
 [[package]]
 name = "native-run"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-channel",
  "gpui",
@@ -2753,7 +2753,7 @@ dependencies = [
 [[package]]
 name = "native-ui"
 version = "1.0.0"
-source = "git+https://github.com/native-rs/sdk?rev=ccadc6fbf1c8bf033fbdd33ab2f62f9b6eeed075#ccadc6fbf1c8bf033fbdd33ab2f62f9b6eeed075"
+source = "git+https://github.com/native-rs/sdk?rev=464e45acd02f2d439414db23b2709c9f49af5260#464e45acd02f2d439414db23b2709c9f49af5260"
 dependencies = [
  "gpui",
  "serde_json",

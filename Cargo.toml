@@ -1,6 +1,6 @@
 [package]
 name = "native-run"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 publish = false
 
@@ -15,7 +15,7 @@ serde = {version="1",features=["derive"]}
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-native-ui = {git="https://github.com/native-rs/sdk",rev="ccadc6fbf1c8bf033fbdd33ab2f62f9b6eeed075",features=["gpui"]}
+native-ui = {git="https://github.com/native-rs/sdk",rev="464e45acd02f2d439414db23b2709c9f49af5260",features=["gpui"]}
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 async-channel = "2"
@@ -23,4 +23,4 @@ raw-window-handle = "0.6"
 windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_Foundation","Win32_System_LibraryLoader","Win32_Graphics_Gdi","Win32_Graphics_Dwm","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell"]}
 
 [dev-dependencies]
-native-ui = {git="https://github.com/native-rs/sdk",rev="ccadc6fbf1c8bf033fbdd33ab2f62f9b6eeed075"}
+native-ui = {git="https://github.com/native-rs/sdk",rev="464e45acd02f2d439414db23b2709c9f49af5260"}

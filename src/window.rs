@@ -7,7 +7,7 @@ use native_bridge::instance::SingleInstance;
 use native_ui::gpui_kit::{Keys, TextField, dip, gpui_rgb, icon_in};
 use serde_json::{Value, json};
 use std::{
-    ptr::{null, null_mut},
+    ptr::null_mut,
     sync::mpsc,
     time::Duration,
 };

@@ -4,7 +4,7 @@ use crate::layout;
 use crate::selection;
 use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
 use native_bridge::instance::SingleInstance;
-use native_ui::gpui_kit::{Button, Keys, TextField, dip, gpui_rgb, icon_in};
+use native_ui::gpui_kit::{Keys, TextField, dip, gpui_rgb, icon_in};
 use serde_json::{Value, json};
 use std::{
     ptr::{null, null_mut},
@@ -26,7 +26,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(g) => g,
         Err(native_bridge::instance::InstanceError::AlreadyRunning) => {
             unsafe {
-                let old = FindWindowW(null(), w!("native. / Run"));
+                let old = FindWindowW(null(), w!("Run"));
                 if !old.is_null() {
                     ShowWindow(old, SW_RESTORE);
                     SetForegroundWindow(old);
@@ -43,7 +43,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     desktop::open(
-        "native. / Run",
+        "Run",
         (layout::WIDTH, layout::INITIAL_HEIGHT),
         (440., layout::INITIAL_HEIGHT),
         "Поиск приложений и действий",
@@ -334,21 +334,8 @@ impl Desktop {
         if mods.control || mods.alt || mods.platform {
             return;
         }
-        let refresh_focused = self.refresh_focus.is_focused(w);
         match e.keystroke.key.as_str() {
-            "tab" if !e.is_held => {
-                if refresh_focused {
-                    self.query.update(cx, |q, cx| q.focus(w, cx));
-                } else {
-                    w.focus(&self.refresh_focus, cx);
-                }
-                cx.stop_propagation();
-            }
-            "enter" | "space" if refresh_focused && !e.is_held => {
-                (self.send)(json!({"cmd":"refresh"}));
-                cx.stop_propagation();
-            }
-            "up" | "down" if !refresh_focused => {
+            "up" | "down" => {
                 let len = self.choices().len();
                 let next =
                     selection::navigate(self.selected, len, e.keystroke.key.as_str() == "down");
@@ -370,11 +357,10 @@ impl Desktop {
     pub(crate) fn draw(
         &mut self,
         shell: Div,
-        w: &mut Window,
+        _w: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme.tokens;
-        let refresh_focused = self.refresh_focus.is_focused(w);
         let rows = self.choices();
         let row_height = dip(t.metrics.roomy_row_height);
         let padding = px(f32::from(t.metrics.gap_sm));
@@ -450,17 +436,9 @@ impl Desktop {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(TextField::new(&self.query).icon(Icon::Search)),
-                    )
-                    .child(
-                        Button::new("refresh", "Обновить")
-                            .focus(
-                                self.refresh_focus.clone(),
-                                refresh_focused && w.last_input_was_keyboard(),
-                            )
-                            .on_click(
-                                cx.listener(|this, _, _, _| (this.send)(json!({"cmd":"refresh"}))),
-                            ),
+                            .child(TextField::new(&self.query)
+                                .icon(Icon::Search)
+                                .clearable("Очистить")),
                     ),
             )
             .child(

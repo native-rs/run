@@ -42,7 +42,6 @@ pub struct Desktop {
     pub query: Entity<InputState>,
     pub scroll: ScrollHandle,
     focus: FocusHandle,
-    pub refresh_focus: FocusHandle,
     pub selected: usize,
     pub search: String,
     pub theme_name: String,
@@ -66,7 +65,6 @@ impl Desktop {
         };
         let query = cx.new(|cx| InputState::new(placeholder, cx));
         let focus = cx.focus_handle();
-        let refresh_focus = cx.focus_handle();
         query.update(cx, |v, cx| v.focus(w, cx));
         let subscriptions = vec![
             cx.subscribe_in(&query, w, |this, q, event: &InputEvent, w, cx| {
@@ -125,7 +123,6 @@ impl Desktop {
             query,
             scroll: ScrollHandle::new(),
             focus,
-            refresh_focus,
             selected: 0,
             search: String::new(),
             theme_name: "system".into(),

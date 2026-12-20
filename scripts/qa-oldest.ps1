@@ -65,7 +65,7 @@ try {
  Start-Process $link
  $deadline=[DateTime]::UtcNow.AddSeconds(25); $app=$null
  do {Start-Sleep -Milliseconds 250; $app=Get-Process Run -ErrorAction SilentlyContinue|Where-Object {$_.Path -ieq $exe -and $_.MainWindowHandle -ne 0} | Select-Object -First 1} until($null -ne $app -or [DateTime]::UtcNow -gt $deadline)
- if ($null -eq $app -or !$app.Responding -or $app.MainWindowTitle -ne 'native. / Run') { throw 'Historical shortcut did not start the new Run window' }
+ if ($null -eq $app -or !$app.Responding -or $app.MainWindowTitle -ne 'Run') { throw 'Historical shortcut did not start the new Run window' }
  [void]$app.CloseMainWindow(); if (!$app.WaitForExit(7000)) {$app.Kill();throw 'New launcher ignored normal close'}; $app.Dispose()
  if ((Exec $un '/silent') -ne 0 -or (Test-Path $exe) -or (Test-Path $key) -or (Test-Path $marker) -or (Test-Path $link) -or !(Test-Path $off) -or [IO.File]::ReadAllText($keep) -cne 'leave my file alone') { throw 'Final removal did not preserve user files and preferences' }
  $e.passed=$true; Proof

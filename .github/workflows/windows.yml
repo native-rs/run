@@ -56,7 +56,7 @@ jobs:
           try {
             Start-Sleep 8
             $app.Refresh()
-            if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle -or $app.MainWindowTitle -ne 'native. / Run') {throw 'no application window'}
+            if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle -or $app.MainWindowTitle -ne 'Run') {throw 'no application window'}
             Add-Type -AssemblyName System.Drawing
             Add-Type -AssemblyName System.Windows.Forms
             $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds

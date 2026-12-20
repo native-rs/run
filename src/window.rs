@@ -243,7 +243,10 @@ impl Desktop {
             return rows;
         }
         let q = self.search.to_lowercase();
-        for app in apps.filter(|a| a["enabled"] == true && a["id"] != ID) {
+        // Shell is listed for discovery only; the catalog refuses to launch it.
+        for app in apps
+            .filter(|a| a["enabled"] == true && a["id"] != ID && a["id"] != "native.shell")
+        {
             let id = app["id"].as_str().unwrap_or_default();
             let name = app["name"].as_str().unwrap_or(id);
             let meta = self.data["manifests"]

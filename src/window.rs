@@ -26,7 +26,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(g) => g,
         Err(native_bridge::instance::InstanceError::AlreadyRunning) => {
             unsafe {
-                let old = FindWindowW(null(), w!("Run"));
+                // The class keeps Windows' own "Run" dialog (#32770) from matching.
+                let old = FindWindowW(w!("Zed::Window"), w!("Run"));
                 if !old.is_null() {
                     ShowWindow(old, SW_RESTORE);
                     SetForegroundWindow(old);

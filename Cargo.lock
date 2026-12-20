@@ -2718,8 +2718,10 @@ dependencies = [
 [[package]]
 name = "native-bridge"
 version = "0.1.0"
+source = "git+https://github.com/native-rs/bridge?rev=a3b51fff15a205f4c16efbad63357c4352b0196f#a3b51fff15a205f4c16efbad63357c4352b0196f"
 dependencies = [
  "native-contracts",
+ "native-window-chrome",
  "serde_json",
  "thiserror",
  "windows-sys 0.59.0",
@@ -2728,6 +2730,7 @@ dependencies = [
 [[package]]
 name = "native-contracts"
 version = "0.1.0"
+source = "git+https://github.com/native-rs/sdk?rev=0ba94c5078e3131b650c033aa9d762d8e1e13471#0ba94c5078e3131b650c033aa9d762d8e1e13471"
 dependencies = [
  "serde",
  "serde_json",
@@ -2753,11 +2756,19 @@ dependencies = [
 [[package]]
 name = "native-ui"
 version = "1.0.0"
-source = "git+https://github.com/native-rs/sdk?rev=464e45acd02f2d439414db23b2709c9f49af5260#464e45acd02f2d439414db23b2709c9f49af5260"
+source = "git+https://github.com/native-rs/sdk?rev=0ba94c5078e3131b650c033aa9d762d8e1e13471#0ba94c5078e3131b650c033aa9d762d8e1e13471"
 dependencies = [
  "gpui",
  "serde_json",
  "unicode-segmentation",
+]
+
+[[package]]
+name = "native-window-chrome"
+version = "0.1.0"
+source = "git+https://github.com/native-rs/sdk?rev=c4f2f3a00281db3d3b2c9724faeaada6d8b7f43a#c4f2f3a00281db3d3b2c9724faeaada6d8b7f43a"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 0ba94c5078e3131b650c033aa9d762d8e1e13471
+  NATIVE_SETUP_REV: 67d01a2783b73f288c7a04e0262c3ce936ded147
 jobs:
   intent:
     runs-on: ubuntu-latest
@@ -166,7 +166,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [historical, previous, locked, oldest-clean, oldest-locked, oldest-modified]
+        lane: [historical, previous, latest, locked, oldest-clean, oldest-locked, oldest-modified]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -183,6 +183,8 @@ jobs:
         run: ./scripts/qa-upgrade.ps1 -Previous '0.2.1'
       - if: matrix.lane == 'previous'
         run: ./scripts/qa-upgrade.ps1 -Previous '0.2.2'
+      - if: matrix.lane == 'latest'
+        run: ./scripts/qa-upgrade.ps1 -Previous '0.2.3'
       - if: matrix.lane == 'locked'
         run: ./scripts/qa-upgrade-locked.ps1
       - if: startsWith(matrix.lane, 'oldest-')
@@ -231,9 +233,10 @@ jobs:
           test -s "$notes"
           asset="Run-Preview-Setup-${version}-x64.exe"
           hash=$(sha256sum "publish/$asset" | cut -d' ' -f1)
-          for lane in upgrade previous; do
+          for lane in upgrade previous latest; do
             previous=0.2.1
             if test "$lane" = previous; then previous=0.2.2; fi
+            if test "$lane" = latest; then previous=0.2.3; fi
             jq -e --arg h "$hash" --arg s "$GITHUB_SHA" --arg v "$previous" '.ref == $s and .previous == $v and (.newSetup | ascii_downcase) == $h and (.failure | not) and (.checks | length > 0) and all(.checks[]; .passed)' "proof/$lane.json"
           done
           jq -e --arg h "$hash" --arg s "$GITHUB_SHA" '.ref == $s and (.newSetup | ascii_downcase) == $h and .failureWasAtomic and (.changed | length == 0)' proof/lock.json

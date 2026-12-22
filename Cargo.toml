@@ -1,6 +1,6 @@
 [package]
 name = "native-run"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2024"
 publish = false
 
@@ -9,13 +9,13 @@ name = "Run"
 path = "src/main.rs"
 
 [dependencies]
-native-contracts = {git="https://github.com/native-rs/sdk",rev="0ba94c5078e3131b650c033aa9d762d8e1e13471"}
-native-bridge = {git="https://github.com/native-rs/bridge",rev="a3b51fff15a205f4c16efbad63357c4352b0196f"}
+native-contracts = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147"}
+native-bridge = {git="https://github.com/native-rs/bridge",rev="80cc2c43728a94cc52830760ac437de21b75ff17"}
 serde = {version="1",features=["derive"]}
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-native-ui = {git="https://github.com/native-rs/sdk",rev="a8fdbf43fd90306c808fd80a883fa5bf70633e84",features=["gpui"]}
+native-ui = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147",features=["gpui"]}
 gpui = "=0.3.0"
 gpui_platform = "=0.3.0"
 async-channel = "2"
@@ -23,8 +23,8 @@ raw-window-handle = "0.6"
 windows-sys = {version="0.61",features=["Win32_Storage_FileSystem","Win32_Foundation","Win32_System_LibraryLoader","Win32_Graphics_Gdi","Win32_Graphics_Dwm","Win32_UI_HiDpi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell"]}
 
 [dev-dependencies]
-native-ui = {git="https://github.com/native-rs/sdk",rev="a8fdbf43fd90306c808fd80a883fa5bf70633e84"}
+native-ui = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147"}
 
 # Bridge and Run share one set of request types.
 [patch."https://github.com/native-rs/bridge"]
-native-contracts = {git="https://github.com/native-rs/sdk",rev="0ba94c5078e3131b650c033aa9d762d8e1e13471"}
+native-contracts = {git="https://github.com/native-rs/sdk",rev="67d01a2783b73f288c7a04e0262c3ce936ded147"}

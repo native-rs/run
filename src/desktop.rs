@@ -6,6 +6,36 @@ use native_ui::{ColorScheme, Material, Profile, ThemeMode};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 
+
+// Resolve the shared per-app accent without letting another program's density or
+// material move Run's carefully-sized launcher. Read only on open, settings change
+// and activation, never from paint, pointer moves, or keystrokes.
+fn stored_profile(mode: ThemeMode) -> Profile {
+    Profile { mode, material: Material::Solid,
+        accent: Profile::from_stored_for(&native_ui::look(), "run").accent,
+        ..Profile::DEFAULT }
+}
+
+fn display_tokens(profile: Profile, appearance: WindowAppearance) -> NativeTheme {
+    let dark = matches!(appearance, WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    let mut theme = NativeTheme::resolve(profile, dark);
+    if native_window_chrome::system_contrast() != native_window_chrome::Contrast::Standard {
+        use windows_sys::Win32::Graphics::Gdi::*;
+        let system = |index| {
+            let b = unsafe { GetSysColor(index) }.to_le_bytes();
+            native_ui::Rgb(b[0], b[1], b[2])
+        };
+        let c = &mut theme.tokens.colors;
+        let paper = system(COLOR_WINDOW); let ink = system(COLOR_WINDOWTEXT);
+        let selected = system(COLOR_HIGHLIGHT); let mark = system(COLOR_HIGHLIGHTTEXT);
+        c.canvas=paper;c.paper=paper;c.panel=paper;c.raised=paper;c.ink=ink;c.muted=ink;
+        c.edge=ink;c.rule=ink;c.focus=ink;c.disabled_text=system(COLOR_GRAYTEXT);
+        c.action=selected;c.action_hover=selected;c.action_pressed=selected;c.action_text=mark;
+        c.selected=selected;c.hover=paper;c.pressed=paper;
+    }
+    theme
+}
+
 /// Keep the OS caption and its system menu, keyboard controls and hit testing.
 /// GPUI follows the Windows colour setting itself; Run also has an app-specific
 /// setting. Reconcile only the owned HWND, after GPUI's theme event returns.
@@ -64,6 +94,8 @@ impl Desktop {
             RawWindowHandle::Win32(win) => win.hwnd.get() as usize,
             _ => unreachable!(),
         };
+        let initial = display_tokens(NativeTheme::get(cx).profile, w.appearance());
+        cx.set_global(initial);
         let query = cx.new(|cx| InputState::new(placeholder, cx));
         let focus = cx.focus_handle();
         let refresh_focus = cx.focus_handle();
@@ -82,10 +114,12 @@ impl Desktop {
                 cx.notify();
             }),
             cx.observe_window_appearance(w, |this, w, cx| {
-                NativeTheme::system_changed(w.appearance(), cx);
-                this.theme = NativeTheme::get(cx);
+                this.sync_look(w, cx);
                 sync_native_caption(w);
                 cx.notify();
+            }),
+            cx.observe_window_activation(w, |this, w, cx| {
+                if w.is_window_active() { this.sync_look(w, cx); }
             }),
         ];
         let (send, events) = start(hwnd);
@@ -94,22 +128,7 @@ impl Desktop {
                 if view
                     .update_in(cx, |this, w, cx| {
                         this.receive(update, w, cx);
-                        let mode = match this.theme_name.as_str() {
-                            "dark" => ThemeMode::Dark,
-                            "light" => ThemeMode::Light,
-                            _ => ThemeMode::System,
-                        };
-                        if mode != this.theme.profile.mode {
-                            NativeTheme::set_profile(
-                                Profile {
-                                    mode,
-                                    ..this.theme.profile
-                                },
-                                cx,
-                            );
-                            this.theme = NativeTheme::get(cx);
-                            sync_native_caption(w);
-                        }
+                        if this.mode() != this.theme.profile.mode { this.sync_look(w, cx); sync_native_caption(w); }
                         cx.notify();
                     })
                     .is_err()
@@ -132,6 +151,15 @@ impl Desktop {
             send,
             hwnd,
             _subscriptions: subscriptions,
+        }
+    }
+    fn mode(&self) -> ThemeMode {
+        match self.theme_name.as_str() { "dark" => ThemeMode::Dark, "light" => ThemeMode::Light, _ => ThemeMode::System }
+    }
+    fn sync_look(&mut self, w: &Window, cx: &mut Context<Self>) {
+        let next=display_tokens(stored_profile(self.mode()),w.appearance());
+        if self.theme.profile != next.profile || self.theme.tokens != next.tokens {
+            self.theme=next; cx.set_global(next); cx.notify();
         }
     }
     pub fn reset(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -216,10 +244,7 @@ pub fn open(
 ) {
     gpui_platform::application().run(move |cx| {
         init(
-            Profile {
-                material: Material::Solid,
-                ..Profile::DEFAULT
-            },
+            stored_profile(ThemeMode::System),
             cx,
         );
         cx.on_window_closed(|cx, _| {

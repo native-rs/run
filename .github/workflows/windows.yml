@@ -142,11 +142,17 @@ jobs:
           Invoke-Wait $setup
           if (!(Test-Path "$dir\Run.exe") -or !(Get-ItemProperty $key).DisplayVersion) { throw 'installation failed' }
           if ((Get-Content "$env:LOCALAPPDATA\native\components\native.run.path" -Raw) -ne "$dir\Run.exe") { throw 'registration failed' }
+          & ./scripts/test-installed-accent.ps1 -Binary "$dir/Run.exe" -Output "$pwd/accent-proof"
           Set-Content "$dir\user.txt" keep
           Invoke-Wait $setup
           if (!(Test-Path "$dir\Run.exe")) { throw 'update failed' }
           Invoke-Wait "$dir\Uninstall.exe"
           if ((Test-Path "$dir\Run.exe") -or (Test-Path $key) -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: run-installed-accent
+          path: accent-proof
       - uses: actions/upload-artifact@v5
         with:
           name: preview-setup

@@ -2747,6 +2747,7 @@ dependencies = [
  "native-bridge",
  "native-contracts",
  "native-ui",
+ "native-window-chrome",
  "raw-window-handle",
  "serde",
  "serde_json",

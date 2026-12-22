@@ -4,7 +4,7 @@ use crate::layout;
 use crate::selection;
 use gpui::{Context, Div, IntoElement, KeyDownEvent, Window, div, prelude::*, px};
 use native_bridge::instance::SingleInstance;
-use native_ui::gpui_kit::{Keys, TextField, dip, gpui_rgb, icon_in};
+use native_ui::gpui_kit::{Button, Keys, TextField, dip, gpui_rgb, icon_in};
 use serde_json::{Value, json};
 use std::{
     ptr::null_mut,
@@ -335,8 +335,21 @@ impl Desktop {
         if mods.control || mods.alt || mods.platform {
             return;
         }
+        let refresh_focused = self.refresh_focus.is_focused(w);
         match e.keystroke.key.as_str() {
-            "up" | "down" => {
+            "tab" if !e.is_held => {
+                if refresh_focused {
+                    self.query.update(cx, |q, cx| q.focus(w, cx));
+                } else {
+                    w.focus(&self.refresh_focus, cx);
+                }
+                cx.stop_propagation();
+            }
+            "enter" | "space" if refresh_focused && !e.is_held => {
+                (self.send)(json!({"cmd":"refresh"}));
+                cx.stop_propagation();
+            }
+            "up" | "down" if !refresh_focused => {
                 let len = self.choices().len();
                 let next =
                     selection::navigate(self.selected, len, e.keystroke.key.as_str() == "down");
@@ -358,10 +371,11 @@ impl Desktop {
     pub(crate) fn draw(
         &mut self,
         shell: Div,
-        _w: &mut Window,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let t = self.theme.tokens;
+        let refresh_focused = self.refresh_focus.is_focused(w);
         let rows = self.choices();
         let row_height = dip(t.metrics.roomy_row_height);
         let padding = px(f32::from(t.metrics.gap_sm));
@@ -420,7 +434,7 @@ impl Desktop {
             }
             (true, true) => "↑ ↓ Выбор   Enter Открыть   Esc Закрыть",
             (true, false) => "↑ ↓ Выбор   Enter Открыть   Esc Очистить",
-            (false, true) => "F5 Обновить   Esc Закрыть",
+            (false, true) => "Esc Закрыть",
             (false, false) => "Esc Очистить",
         };
         shell
@@ -437,9 +451,7 @@ impl Desktop {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(TextField::new(&self.query)
-                                .icon(Icon::Search)
-                                .clearable("Очистить")),
+                            .child(TextField::new(&self.query).icon(Icon::Search).clearable("Очистить")),
                     ),
             )
             .child(
@@ -473,7 +485,17 @@ impl Desktop {
                             .truncate()
                             .child(self.data["status"].as_str().unwrap_or("").to_owned()),
                     )
-                    .child(Keys::new(keys)),
+                    .child(Keys::new(keys))
+                    .child(
+                        Button::new("refresh", "Обновить")
+                            .focus(
+                                self.refresh_focus.clone(),
+                                refresh_focused && w.last_input_was_keyboard(),
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, _| (this.send)(json!({"cmd":"refresh"}))),
+                            ),
+                    ),
             )
     }
     fn run_labels(

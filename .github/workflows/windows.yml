@@ -57,6 +57,25 @@ jobs:
             Start-Sleep 8
             $app.Refresh()
             if ($app.HasExited -or !$app.Responding -or !$app.MainWindowHandle -or $app.MainWindowTitle -ne 'Run') {throw 'no application window'}
+            # A second launch restores the same window, rather than a second Run
+            # process or Windows' unrelated Run dialog.
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class RunWindowProof {
+            [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
+            [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+          }
+          '@
+            $window = $app.MainWindowHandle
+            [void][RunWindowProof]::ShowWindow($window, 6)
+            if (![RunWindowProof]::IsIconic($window)) { throw 'could not minimize the real Run window' }
+            $again = Start-Process "$dir\Run.exe" -PassThru
+            if (!$again.WaitForExit(10000) -or $again.ExitCode -ne 0) { throw 'second Run process did not hand off' }
+            $until = [DateTime]::UtcNow.AddSeconds(5)
+            while ([RunWindowProof]::IsIconic($window) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
+            $app.Refresh()
+            if ($app.HasExited -or $app.MainWindowHandle -ne $window -or [RunWindowProof]::IsIconic($window)) { throw 'repeat launch did not restore original Run window' }
             Add-Type -AssemblyName System.Drawing
             Add-Type -AssemblyName System.Windows.Forms
             $rect = [Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -98,6 +117,7 @@ jobs:
           $stage = New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/preview-files"
           Copy-Item target/release/Run.exe "$stage/Run.exe"
           Copy-Item vendor/native-desktop/LICENSE "$stage/gpui-apache.txt"
+          Copy-Item assets/Inter-OFL.txt "$stage/Inter-LICENSE.txt"
           $manifest = Get-Content setup.json -Raw | ConvertFrom-Json
           $manifest.version = $version
           $file = "$env:RUNNER_TEMP/setup.json"

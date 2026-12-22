@@ -69,7 +69,7 @@ function Launch([string]$version) {
       Start-Sleep -Milliseconds 250
       $app = Get-Process -Name Run -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
     } until ($null -ne $app -or [DateTime]::UtcNow -gt $until)
-    Check "$version installed shortcut starts a responsive native window" ($null -ne $app -and $app.Responding -and $app.MainWindowTitle -eq 'native. / Run')
+    Check "$version installed shortcut starts a responsive native window" ($null -ne $app -and $app.Responding -and $app.MainWindowTitle -in 'Run', 'native. / Run')
   } finally {
     if ($null -ne $app) {
       [void]$app.CloseMainWindow()

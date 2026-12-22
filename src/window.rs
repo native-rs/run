@@ -7,7 +7,7 @@ use native_bridge::instance::SingleInstance;
 use native_ui::gpui_kit::{Button, Keys, TextField, dip, gpui_rgb, icon_in};
 use serde_json::{Value, json};
 use std::{
-    ptr::{null, null_mut},
+    ptr::null_mut,
     sync::mpsc,
     time::Duration,
 };
@@ -26,7 +26,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         Ok(g) => g,
         Err(native_bridge::instance::InstanceError::AlreadyRunning) => {
             unsafe {
-                let old = FindWindowW(null(), w!("native. / Run"));
+                // The class keeps Windows' own "Run" dialog (#32770) from matching.
+                let old = FindWindowW(w!("Zed::Window"), w!("Run"));
                 if !old.is_null() {
                     ShowWindow(old, SW_RESTORE);
                     SetForegroundWindow(old);
@@ -43,7 +44,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
     desktop::open(
-        "native. / Run",
+        "Run",
         (layout::WIDTH, layout::INITIAL_HEIGHT),
         (440., layout::INITIAL_HEIGHT),
         "Поиск приложений и действий",
@@ -433,7 +434,7 @@ impl Desktop {
             }
             (true, true) => "↑ ↓ Выбор   Enter Открыть   Esc Закрыть",
             (true, false) => "↑ ↓ Выбор   Enter Открыть   Esc Очистить",
-            (false, true) => "F5 Обновить   Esc Закрыть",
+            (false, true) => "Esc Закрыть",
             (false, false) => "Esc Очистить",
         };
         shell
@@ -450,17 +451,7 @@ impl Desktop {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(TextField::new(&self.query).icon(Icon::Search)),
-                    )
-                    .child(
-                        Button::new("refresh", "Обновить")
-                            .focus(
-                                self.refresh_focus.clone(),
-                                refresh_focused && w.last_input_was_keyboard(),
-                            )
-                            .on_click(
-                                cx.listener(|this, _, _, _| (this.send)(json!({"cmd":"refresh"}))),
-                            ),
+                            .child(TextField::new(&self.query).icon(Icon::Search).clearable("Очистить")),
                     ),
             )
             .child(
@@ -494,7 +485,17 @@ impl Desktop {
                             .truncate()
                             .child(self.data["status"].as_str().unwrap_or("").to_owned()),
                     )
-                    .child(Keys::new(keys)),
+                    .child(Keys::new(keys))
+                    .child(
+                        Button::new("refresh", "Обновить")
+                            .focus(
+                                self.refresh_focus.clone(),
+                                refresh_focused && w.last_input_was_keyboard(),
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, _| (this.send)(json!({"cmd":"refresh"}))),
+                            ),
+                    ),
             )
     }
     fn run_labels(

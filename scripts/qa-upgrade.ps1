@@ -1,4 +1,4 @@
-param([ValidateSet('0.2.1','0.2.2')][string]$Previous = '0.2.1')
+param([ValidateSet('0.2.1','0.2.2','0.2.3')][string]$Previous = '0.2.1')
 # Fresh, disposable CI profile only. No desktop reconfiguration, no external apps.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Requires GitHub Windows runner' }
@@ -27,6 +27,12 @@ $releases = @{
     Length = 5684399
     Sha = '6412a5b3210c00f9046cfc91754559aa6a344f5c9182357fa7a588e05611d038'
     Proof = 'previous'
+  }
+  '0.2.3' = @{
+    File = 'Run-Preview-Setup-0.2.3-x64.exe'
+    Length = 5684505
+    Sha = 'c70c5b0fff0b15e870114a4465a789f776d764ae28b4a36d95d057d68a0fe7f6'
+    Proof = 'latest'
   }
 }
 $historical = $releases[$Previous]

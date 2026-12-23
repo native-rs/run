@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 env:
-  NATIVE_SETUP_REV: 0ba94c5078e3131b650c033aa9d762d8e1e13471
+  NATIVE_SETUP_REV: e351ed25648f8337a7ca5b44e7a24df31ee0632a
 jobs:
   intent:
     runs-on: ubuntu-latest
@@ -142,11 +142,17 @@ jobs:
           Invoke-Wait $setup
           if (!(Test-Path "$dir\Run.exe") -or !(Get-ItemProperty $key).DisplayVersion) { throw 'installation failed' }
           if ((Get-Content "$env:LOCALAPPDATA\native\components\native.run.path" -Raw) -ne "$dir\Run.exe") { throw 'registration failed' }
+          & ./scripts/test-installed-accent.ps1 -Binary "$dir/Run.exe" -Output "$pwd/accent-proof"
           Set-Content "$dir\user.txt" keep
           Invoke-Wait $setup
           if (!(Test-Path "$dir\Run.exe")) { throw 'update failed' }
           Invoke-Wait "$dir\Uninstall.exe"
           if ((Test-Path "$dir\Run.exe") -or (Test-Path $key) -or !(Test-Path "$dir\user.txt")) { throw 'uninstall failed' }
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: run-installed-accent
+          path: accent-proof
       - uses: actions/upload-artifact@v5
         with:
           name: preview-setup
@@ -166,7 +172,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [historical, previous, locked, oldest-clean, oldest-locked, oldest-modified]
+        lane: [historical, previous, latest, locked, oldest-clean, oldest-locked, oldest-modified]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -183,6 +189,8 @@ jobs:
         run: ./scripts/qa-upgrade.ps1 -Previous '0.2.1'
       - if: matrix.lane == 'previous'
         run: ./scripts/qa-upgrade.ps1 -Previous '0.2.2'
+      - if: matrix.lane == 'latest'
+        run: ./scripts/qa-upgrade.ps1 -Previous '0.2.3'
       - if: matrix.lane == 'locked'
         run: ./scripts/qa-upgrade-locked.ps1
       - if: startsWith(matrix.lane, 'oldest-')
@@ -231,9 +239,10 @@ jobs:
           test -s "$notes"
           asset="Run-Preview-Setup-${version}-x64.exe"
           hash=$(sha256sum "publish/$asset" | cut -d' ' -f1)
-          for lane in upgrade previous; do
+          for lane in upgrade previous latest; do
             previous=0.2.1
             if test "$lane" = previous; then previous=0.2.2; fi
+            if test "$lane" = latest; then previous=0.2.3; fi
             jq -e --arg h "$hash" --arg s "$GITHUB_SHA" --arg v "$previous" '.ref == $s and .previous == $v and (.newSetup | ascii_downcase) == $h and (.failure | not) and (.checks | length > 0) and all(.checks[]; .passed)' "proof/$lane.json"
           done
           jq -e --arg h "$hash" --arg s "$GITHUB_SHA" '.ref == $s and (.newSetup | ascii_downcase) == $h and .failureWasAtomic and (.changed | length == 0)' proof/lock.json

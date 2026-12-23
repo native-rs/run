@@ -7,7 +7,9 @@
 
 **[Скачать Run для Windows x64](https://github.com/native-rs/run/releases/latest)** · [Интерфейс Run в Design](https://github.com/native-rs/design/blob/main/docs/released-ui.md#run)
 
-[Окно Run 0.2.3](docs/screenshots/run-0.2.3.png) · [Исходный снимок CI](https://github.com/native-rs/run/actions/runs/50471103051/artifacts/17302824549). Пустой список, когда в тестовом профиле нет доступных действий. Кадр взят из Windows-сборки коммита тега 0.2.3; оставлена только область окна. Снимок не подтверждает, что запускали именно опубликованный установщик.
+[![Run 0.2.4: введённый запрос выделен, команды не найдены](https://raw.githubusercontent.com/native-rs/design/93169535fddf98289bbaafb582229ff329205941/docs/screens/releases/run-0.2.4-search.png)](https://github.com/native-rs/design/blob/93169535fddf98289bbaafb582229ff329205941/docs/screens/releases/run-0.2.4-search.png)
+
+**Кадр 0.2.4.** Фрагмент окна после установки через native Setup: тестовый запрос не находит команд, выбран бирюзовый акцент. [Выпуск](https://github.com/native-rs/run/releases/tag/v0.2.4) · [Проверка установленного окна](https://github.com/native-rs/run/actions/runs/51353490220/job/158654896589) · [Источник кадра и контрольные суммы](https://github.com/native-rs/design/blob/93169535fddf98289bbaafb582229ff329205941/docs/screens/releases/2026-12-23.md). [Кадр 0.2.3](docs/screenshots/run-0.2.3.png) из CI оставлен в архиве, другое семейство установщика.
 
 На странице выпуска выбери `Run-Preview-Setup-<версия>-x64.exe`. Одноимённый файл `.sha256` содержит его контрольную сумму. Слово `Preview` сохранено в имени установщика для совместимости; статус выпуска указан в GitHub Releases.
 
